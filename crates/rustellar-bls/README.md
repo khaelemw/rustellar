@@ -69,6 +69,36 @@ assert!((best.transit.period().as_days() - 3.0).abs() < 0.01);
 `AutoPeriod` gives astropy's automatic period grid, and `TransitBox` fits a
 single box exactly.
 
+## Sparse light curves
+
+A light curve of tens to a few thousand points over a long baseline (a few
+points every few weeks for years, say) gains nothing from phase bins: a
+short transit holds one or two points, and the bins cost more than the
+points. `Method::Exact` skips them and searches every box at every period,
+over every mid-transit time and every duration from the shortest to the
+longest given, as Sparse BLS (Panahi & Zucker 2021) does. With few points
+a box holding a single low point can beat a real transit, so set the
+fewest points a box must hold:
+
+```rust
+use rustellar_bls::{Bls, Durations, LightCurve, Method, Periods, SearchOptions};
+use std::num::NonZeroUsize;
+
+# let time: Vec<f64> = (0..60).map(|i| 33.3 * f64::from(i)).collect();
+# let lc = LightCurve::from_days(time, vec![1.0; 60], vec![1e-3; 60])?;
+# let periods = Periods::from_days(&[2.5, 3.0, 3.5])?;
+let options = SearchOptions::default().with_method(Method::Exact {
+    min_in_transit: NonZeroUsize::new(3).unwrap(),
+});
+let result = Bls::new(&lc)?.search(&periods, &Durations::from_days(&[0.05, 0.3])?, &options)?;
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Each period costs a sort of the points by phase and about two runs of
+points per point, more when a longest box holds many. Its power at each
+period is the same as exact rational arithmetic over every box, to 1e-12,
+on sparse curves of 63 to 73 points over 2000 days (`tests/sparse.rs`). It runs on the CPU.
+
 ## Accuracy
 
 **Injection and recovery.** 4,000 box-shaped transits in two independent
@@ -214,6 +244,7 @@ the GPU. Seconds per light curve:
 - Kovacs, G., Zucker, S. & Mazeh, T. 2002, A&A, 391, 369
 - Mandel, K. & Agol, E. 2002, ApJ, 580, L171
 - Ofir, A. 2014, A&A, 561, A138
+- Panahi, A. & Zucker, S. 2021, PASP, 133 (arXiv:2103.06193)
 
 ## License
 

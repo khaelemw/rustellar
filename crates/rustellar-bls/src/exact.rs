@@ -110,6 +110,8 @@ pub(crate) struct Folded {
     phase: Vec<f64>,
     /// Running totals in that order: `totals[k]` is over the first `k`.
     totals: Vec<Total>,
+    /// The fewest points a box must hold to be scored. 1 unless set.
+    min_points: usize,
 }
 
 impl Folded {
@@ -161,7 +163,15 @@ impl Folded {
             period,
             phase,
             totals,
+            min_points: 1,
         }
+    }
+
+    /// The same fold, scoring only boxes that hold at least `min_points`
+    /// points (1 for 0).
+    pub(crate) fn with_min_points(mut self, min_points: usize) -> Self {
+        self.min_points = min_points.max(1);
+        self
     }
 
     /// The best box by `objective` over the durations, in days: which duration, the box's
@@ -256,8 +266,9 @@ impl Folded {
             if before >= phase[i] {
                 continue; // i and the point before it cannot be told apart
             }
-            // A run of every point leaves none out of transit.
-            let ends = first_end..=last_end.min(i + n - 1);
+            // A run of every point leaves none out of transit, and a run
+            // must hold at least `min_points`: `j - i` of them.
+            let ends = first_end.max(i + self.min_points)..=last_end.min(i + n - 1);
             if ends.clone().count() < LONG_RANGE {
                 self.runs(&orbit, i, ends, &mut best)?;
             } else {

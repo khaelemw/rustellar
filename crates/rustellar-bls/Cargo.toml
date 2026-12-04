@@ -1,7 +1,7 @@
 [package]
 name = "rustellar-bls"
 description = "Box least squares transit search (Kovacs, Zucker & Mazeh 2002) in pure Rust"
-version.workspace = true
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

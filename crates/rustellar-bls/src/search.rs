@@ -14,8 +14,9 @@ use crate::{
     BestBox, BlsError, BoxFit, Durations, TransitBox,
     binned::{Scratch, best_binned, bin_count},
     box_fit::Weighted,
+    exact::Folded,
     grid::check_durations_fit,
-    parallel::on_threads,
+    parallel::{map, on_threads},
     refine::{Folds, peaks, refine_with},
 };
 
@@ -100,6 +101,52 @@ impl Objective {
 /// See [`Objective::beat`].
 const BEAT_MARGIN: f64 = 1e-6;
 
+/// How the power at each period is found.
+///
+/// # Examples
+///
+/// ```
+/// use rustellar_bls::{Method, SearchOptions};
+/// use std::num::NonZeroUsize;
+///
+/// let options = SearchOptions::default().with_method(Method::Exact {
+///     min_in_transit: NonZeroUsize::new(3).unwrap(),
+/// });
+/// assert_eq!(SearchOptions::default().method, Method::Binned);
+/// assert_ne!(options.method, Method::Binned);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum Method {
+    /// Phase bins: fast on dense light curves, each box rounded to the bins,
+    /// then the highest peaks refined exactly. See [`Bls::search`].
+    #[default]
+    Binned,
+    /// Every box at every period, with no bins: every set of points a box
+    /// can hold, over every mid-transit time and every duration from the
+    /// shortest to the longest given, as Sparse BLS (Panahi & Zucker 2021)
+    /// does. For sparse light curves (tens to a few thousand points over a
+    /// long baseline), where the bins cost more than the points and a short
+    /// transit holds one or two of them. Runs on the CPU, whatever the
+    /// [`device`](SearchOptions::device).
+    Exact {
+        /// The fewest points a box must hold to be scored. With few points,
+        /// a box holding one low point can beat a real transit; Panahi &
+        /// Zucker use 3.
+        min_in_transit: NonZeroUsize,
+    },
+}
+
+impl Method {
+    /// The fewest points in a box that is scored.
+    fn min_points(self) -> usize {
+        match self {
+            Self::Binned => 1,
+            Self::Exact { min_in_transit } => min_in_transit.get(),
+        }
+    }
+}
+
 /// How to run a search.
 ///
 /// Start from [`SearchOptions::default`] and change what you need with the
@@ -134,6 +181,8 @@ pub struct SearchOptions {
     /// How many threads the binned search runs on. Default all available
     /// cores. The results are the same, to the bit, whatever the number.
     pub threads: NonZeroUsize,
+    /// How the power at each period is found. Default [`Method::Binned`].
+    pub method: Method,
     /// Where the search runs. Default [`Device::Auto`]: an NVIDIA GPU if
     /// the `cuda` feature is on and one can be used, otherwise the CPU.
     ///
@@ -178,6 +227,7 @@ impl Default for SearchOptions {
             refine_peaks: 5,
             refine_reach: 2,
             threads: thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
+            method: Method::Binned,
             device: Device::Auto,
         }
     }
@@ -263,6 +313,24 @@ impl SearchOptions {
     #[must_use]
     pub fn with_threads(mut self, threads: NonZeroUsize) -> Self {
         self.threads = threads;
+        self
+    }
+
+    /// With the power found by `method`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustellar_bls::{Method, SearchOptions};
+    /// use std::num::NonZeroUsize;
+    ///
+    /// let exact = Method::Exact { min_in_transit: NonZeroUsize::new(3).unwrap() };
+    /// let options = SearchOptions::default().with_method(exact);
+    /// assert_eq!(options.method, exact);
+    /// ```
+    #[must_use]
+    pub fn with_method(mut self, method: Method) -> Self {
+        self.method = method;
         self
     }
 
@@ -413,11 +481,12 @@ pub(crate) fn prepare(
 ) -> Result<Vec<f64>, BlsError> {
     check_durations_fit(periods, durations)?;
     let durations: Vec<f64> = durations.as_slice().iter().map(|d| d.as_days()).collect();
-    if bin_count(
-        longest(periods.as_slice()),
-        &durations,
-        options.oversample.get(),
-    ) > MAX_BINS
+    if options.method == Method::Binned
+        && bin_count(
+            longest(periods.as_slice()),
+            &durations,
+            options.oversample.get(),
+        ) > MAX_BINS
     {
         return Err(BlsError::TooManyBins);
     }
@@ -594,6 +663,9 @@ impl Bls {
         options: &SearchOptions,
         result: &mut BlsResult,
     ) -> Result<(), BlsError> {
+        if let Method::Exact { .. } = options.method {
+            return self.search_exact(periods, durations, options, result);
+        }
         match options.device {
             Device::Auto => {
                 #[cfg(feature = "cuda")]
@@ -692,6 +764,43 @@ impl Bls {
         self.finish(periods, &durations, options, result, None)
     }
 
+    /// [`Method::Exact`]: the best box at each period over every duration
+    /// from the shortest to the longest, in equal chunks of periods on the
+    /// threads, then the highest peaks refined.
+    fn search_exact(
+        &self,
+        periods: &Periods,
+        durations: &Durations,
+        options: &SearchOptions,
+        result: &mut BlsResult,
+    ) -> Result<(), BlsError> {
+        let durations = prepare(periods, durations, options, result)?;
+        let shortest = durations.iter().copied().fold(f64::INFINITY, f64::min);
+        let longest = durations.iter().copied().fold(0.0, f64::max);
+        let min_points = options.method.min_points();
+        let objective = options.objective;
+        let grid = periods.as_slice();
+        let found = map(grid, options.threads.get(), &|&period: &TimeDelta| {
+            Folded::new(&self.times, &self.weighted, period.as_days())
+                .with_min_points(min_points)
+                .best_between(&self.weighted, shortest, longest, objective, 0.0)
+        });
+        for (k, found) in found.into_iter().enumerate() {
+            if let Some((centre, duration, fit)) = found? {
+                result.power[k] = objective.of(&fit);
+                result.boxes[k] = Some(self.best_box(grid[k], duration, centre, fit));
+            }
+        }
+        // The refinement takes the two ends of the range as its grid, so it
+        // searches every duration between them.
+        self.finish(grid, &[shortest, longest], options, result, None)?;
+        // The peaks compare by their power, exact over the whole range.
+        for peak in &mut result.peaks {
+            peak.grid_objective = result.power[peak.peak_index];
+        }
+        Ok(())
+    }
+
     /// The highest peaks of `result`'s power refined, into its peaks, the
     /// folds searched by `folds` where it takes them.
     pub(crate) fn finish(
@@ -716,6 +825,7 @@ impl Bls {
             options.refine_reach,
             options.objective,
             options.threads.get(),
+            options.method.min_points(),
             folds,
         )?;
         result.peaks.extend(refined.into_iter().map(|r| Peak {
