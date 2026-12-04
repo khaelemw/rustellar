@@ -17,7 +17,7 @@ use crate::{
     exact::Folded,
     grid::check_durations_fit,
     parallel::{map, on_threads},
-    refine::{Folds, peaks, refine_with},
+    refine::{Folds, Refined, peaks, refine_with},
 };
 
 /// The most phase bins a search may use at one period: each takes about 90
@@ -106,11 +106,12 @@ const BEAT_MARGIN: f64 = 1e-6;
 /// # Examples
 ///
 /// ```
-/// use rustellar_bls::{Method, SearchOptions};
+/// use rustellar_bls::{LongestScale, Method, SearchOptions};
 /// use std::num::NonZeroUsize;
 ///
 /// let options = SearchOptions::default().with_method(Method::Exact {
 ///     min_in_transit: NonZeroUsize::new(3).unwrap(),
+///     longest_scale: Some(LongestScale::new(0.15).unwrap()),
 /// });
 /// assert_eq!(SearchOptions::default().method, Method::Binned);
 /// assert_ne!(options.method, Method::Binned);
@@ -134,7 +135,69 @@ pub enum Method {
         /// a box holding one low point can beat a real transit; Panahi &
         /// Zucker use 3.
         min_in_transit: NonZeroUsize,
+        /// If set to `c`, the longest box at period `P` days is at most
+        /// `c * P^(1/3)` days, as a transit's duration grows with the cube
+        /// root of the period around a star of a given density; `None`
+        /// keeps the longest duration given at every period. Panahi &
+        /// Zucker use 0.15. The scaled longest must be shorter than each
+        /// period, the longest given need not be; at a period where it is
+        /// below the shortest given, no box is tried.
+        longest_scale: Option<LongestScale>,
     },
+}
+
+/// The scale `c` of a longest box that grows with the cube root of the
+/// period: at most `c * P^(1/3)` days at period `P` days. See
+/// [`Method::Exact`].
+///
+/// # Examples
+///
+/// ```
+/// use rustellar_bls::{BlsError, LongestScale};
+///
+/// assert_eq!(LongestScale::new(0.15)?.value(), 0.15);
+/// assert!(LongestScale::new(0.0).is_err());
+/// assert!(LongestScale::new(f64::NAN).is_err());
+/// # Ok::<(), BlsError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct LongestScale(f64);
+
+impl LongestScale {
+    /// The scale `c`, in days per cube root of a day.
+    ///
+    /// # Errors
+    ///
+    /// - [`BlsError::NonFinite`] if `c` is NaN or infinite.
+    /// - [`BlsError::NotPositive`] if `c` is zero or negative.
+    pub fn new(c: f64) -> Result<Self, BlsError> {
+        if !c.is_finite() {
+            return Err(BlsError::NonFinite {
+                name: "longest_scale",
+            });
+        }
+        if c <= 0.0 {
+            return Err(BlsError::NotPositive {
+                name: "longest_scale",
+            });
+        }
+        Ok(Self(c))
+    }
+
+    /// The scale, in days per cube root of a day.
+    #[must_use]
+    pub fn value(self) -> f64 {
+        self.0
+    }
+}
+
+// Finite and above zero, so equality is total.
+impl Eq for LongestScale {}
+
+impl std::hash::Hash for LongestScale {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.to_bits().hash(state);
+    }
 }
 
 impl Method {
@@ -142,7 +205,18 @@ impl Method {
     fn min_points(self) -> usize {
         match self {
             Self::Binned => 1,
-            Self::Exact { min_in_transit } => min_in_transit.get(),
+            Self::Exact { min_in_transit, .. } => min_in_transit.get(),
+        }
+    }
+
+    /// The longest box at `period` days, of `longest` days given.
+    fn longest_at(self, period: f64, longest: f64) -> f64 {
+        match self {
+            Self::Exact {
+                longest_scale: Some(c),
+                ..
+            } => longest.min(c.value() * period.cbrt()),
+            _ => longest,
         }
     }
 }
@@ -324,7 +398,10 @@ impl SearchOptions {
     /// use rustellar_bls::{Method, SearchOptions};
     /// use std::num::NonZeroUsize;
     ///
-    /// let exact = Method::Exact { min_in_transit: NonZeroUsize::new(3).unwrap() };
+    /// let exact = Method::Exact {
+    ///     min_in_transit: NonZeroUsize::new(3).unwrap(),
+    ///     longest_scale: None,
+    /// };
     /// let options = SearchOptions::default().with_method(exact);
     /// assert_eq!(options.method, exact);
     /// ```
@@ -475,12 +552,28 @@ fn first_best<'a>(
 /// durations in days.
 pub(crate) fn prepare(
     periods: &Periods,
-    durations: &Durations,
+    given: &Durations,
     options: &SearchOptions,
     result: &mut BlsResult,
 ) -> Result<Vec<f64>, BlsError> {
-    check_durations_fit(periods, durations)?;
-    let durations: Vec<f64> = durations.as_slice().iter().map(|d| d.as_days()).collect();
+    let durations: Vec<f64> = given.as_slice().iter().map(|d| d.as_days()).collect();
+    match options.method {
+        Method::Exact {
+            longest_scale: Some(_),
+            ..
+        } => {
+            // The longest box at each period must be shorter than it.
+            let longest = durations.iter().copied().fold(0.0, f64::max);
+            if periods
+                .as_slice()
+                .iter()
+                .any(|p| options.method.longest_at(p.as_days(), longest) >= p.as_days())
+            {
+                return Err(BlsError::DurationNotShorterThanPeriod);
+            }
+        }
+        _ => check_durations_fit(periods, given)?,
+    }
     if options.method == Method::Binned
         && bin_count(
             longest(periods.as_slice()),
@@ -780,10 +873,18 @@ impl Bls {
         let min_points = options.method.min_points();
         let objective = options.objective;
         let grid = periods.as_slice();
+        let method = options.method;
         let found = map(grid, options.threads.get(), &|&period: &TimeDelta| {
-            Folded::new(&self.times, &self.weighted, period.as_days())
+            let days = period.as_days();
+            Folded::new(&self.times, &self.weighted, days)
                 .with_min_points(min_points)
-                .best_between(&self.weighted, shortest, longest, objective, 0.0)
+                .best_between(
+                    &self.weighted,
+                    shortest,
+                    method.longest_at(days, longest),
+                    objective,
+                    0.0,
+                )
         });
         for (k, found) in found.into_iter().enumerate() {
             if let Some((centre, duration, fit)) = found? {
@@ -792,8 +893,27 @@ impl Bls {
             }
         }
         // The refinement takes the two ends of the range as its grid, so it
-        // searches every duration between them.
-        self.finish(grid, &[shortest, longest], options, result, None)?;
+        // searches every duration between them: each peak's own, at its
+        // period (the scaled longest changes by a few millionths of itself
+        // over the periods it refines).
+        let top = peaks(&result.power, options.refine_peaks);
+        let days: Vec<f64> = grid.iter().map(|p| p.as_days()).collect();
+        for peak in top {
+            let range = [shortest, method.longest_at(days[peak], longest)];
+            let refined = refine_with(
+                &self.times,
+                &self.weighted,
+                &days,
+                &range,
+                &[peak],
+                options.refine_reach,
+                objective,
+                options.threads.get(),
+                min_points,
+                None,
+            )?;
+            self.push_peaks(result, refined);
+        }
         // The peaks compare by their power, exact over the whole range.
         for peak in &mut result.peaks {
             peak.grid_objective = result.power[peak.peak_index];
@@ -828,6 +948,12 @@ impl Bls {
             options.method.min_points(),
             folds,
         )?;
+        self.push_peaks(result, refined);
+        Ok(())
+    }
+
+    /// The refined peaks into `result`'s peaks, in order.
+    fn push_peaks(&self, result: &mut BlsResult, refined: Vec<Refined>) {
         result.peaks.extend(refined.into_iter().map(|r| Peak {
             peak_index: r.peak,
             period_index: r.period,
@@ -839,7 +965,6 @@ impl Bls {
                 r.fit,
             ),
         }));
-        Ok(())
     }
 
     /// The binned search at each of `periods`, into `power` and `boxes`,

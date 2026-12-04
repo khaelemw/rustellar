@@ -81,23 +81,49 @@ a box holding a single low point can beat a real transit, so set the
 fewest points a box must hold:
 
 ```rust
-use rustellar_bls::{Bls, Durations, LightCurve, Method, Periods, SearchOptions};
+use rustellar_bls::{Bls, Durations, LightCurve, LongestScale, Method, Periods, SearchOptions};
 use std::num::NonZeroUsize;
 
 # let time: Vec<f64> = (0..60).map(|i| 33.3 * f64::from(i)).collect();
 # let lc = LightCurve::from_days(time, vec![1.0; 60], vec![1e-3; 60])?;
 # let periods = Periods::from_days(&[2.5, 3.0, 3.5])?;
+// At least 3 points in a box, and the longest box at period P days at
+// most 0.15 P^(1/3) days.
 let options = SearchOptions::default().with_method(Method::Exact {
     min_in_transit: NonZeroUsize::new(3).unwrap(),
+    longest_scale: Some(LongestScale::new(0.15)?),
 });
-let result = Bls::new(&lc)?.search(&periods, &Durations::from_days(&[0.05, 0.3])?, &options)?;
+let result = Bls::new(&lc)?.search(&periods, &Durations::from_days(&[0.02, 1.0])?, &options)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 Each period costs a sort of the points by phase and about two runs of
 points per point, more when a longest box holds many. Its power at each
 period is the same as exact rational arithmetic over every box, to 1e-12,
-on sparse curves of 63 to 73 points over 2000 days (`tests/sparse.rs`). It runs on the CPU.
+on sparse curves of 63 to 73 points over 2000 days (`tests/sparse.rs`). It
+runs on the CPU.
+
+Against Sparse BLS itself (Java, commit 4cb8dcb, on its own settings: 19,901
+frequencies from 0.01 to 2 per day, 3 points or more, boxes up to 0.15
+P^(1/3) days), on six of those curves: the power is never lower, and the
+same to 3e-12 at 84 to 93% of the periods. Elsewhere it is higher, because
+Sparse BLS takes a box's length from halfway between the points either side,
+so it skips some boxes that fit; exact arithmetic over each method's boxes
+gives each one's power. Seconds a search, best of five, on the machine of
+the speed table below (Java 24):
+
+| | Sparse BLS | rustellar-bls, 1 thread | rustellar-bls, 16 threads |
+|---|--:|--:|--:|
+| 63 to 73 points, 19,901 periods | 0.32 to 0.40 | 0.10 to 0.12 | 0.016 to 0.021 |
+
+The grid matters more than the search here. On 300 transits injected into
+such curves (signal to noise 8 to 14, at least 3 points in transit, 0.5 to
+20 days), a frequency step of 1e-4 per day (Sparse BLS's default) fails to
+reach the true transit's power for 12% of them; a step of 1e-5 and Ofir's
+grid never do. About half the transits are lost on every grid to false
+alarms: with a few points in a box, a chance alignment of noise often beats
+a real transit, so judge a sparse detection by its false-alarm probability,
+not its power alone.
 
 ## Accuracy
 
