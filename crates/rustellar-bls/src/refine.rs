@@ -125,12 +125,13 @@ pub(crate) fn refine(
     threads: usize,
 ) -> Result<Vec<Refined>, BlsError> {
     refine_with(
-        times, weighted, periods, durations, peaks, reach, objective, threads, None,
+        times, weighted, periods, durations, peaks, reach, objective, threads, 1, None,
     )
 }
 
-/// As [`refine`], the folds searched by `folds` where it takes them (to the
-/// same result).
+/// As [`refine`], scoring only boxes that hold at least `min_points` points,
+/// the folds searched by `folds` where it takes them (to the same result;
+/// only when `min_points` is 1, the folds scoring every box).
 #[expect(clippy::too_many_arguments, reason = "the search's settings")]
 pub(crate) fn refine_with(
     times: &[f64],
@@ -141,8 +142,11 @@ pub(crate) fn refine_with(
     reach: usize,
     objective: Objective,
     threads: usize,
+    min_points: usize,
     folds: Option<&dyn Folds>,
 ) -> Result<Vec<Refined>, BlsError> {
+    let folds = folds.filter(|_| min_points <= 1);
+    let fold = |p: f64| Folded::new(times, weighted, p).with_min_points(min_points);
     // Each fold's search by `folds`, or else on the CPU.
     let best_of = |at: &[f64]| -> Vec<BestOf> {
         let mut found = folds.map_or_else(
@@ -151,7 +155,7 @@ pub(crate) fn refine_with(
         );
         let todo: Vec<usize> = (0..at.len()).filter(|&k| found[k].is_none()).collect();
         let searched = map(&todo, threads, &|&k| {
-            Folded::new(times, weighted, at[k]).best_of(weighted, durations, objective)
+            fold(at[k]).best_of(weighted, durations, objective)
         });
         for (k, result) in todo.into_iter().zip(searched) {
             found[k] = Some(result);
@@ -166,8 +170,7 @@ pub(crate) fn refine_with(
         let todo: Vec<usize> = (0..jobs.len()).filter(|&k| found[k].is_none()).collect();
         let searched = map(&todo, threads, &|&k| {
             let [p, shortest, longest, beat] = jobs[k];
-            Folded::new(times, weighted, p)
-                .best_between(weighted, shortest, longest, objective, beat)
+            fold(p).best_between(weighted, shortest, longest, objective, beat)
         });
         for (k, result) in todo.into_iter().zip(searched) {
             found[k] = Some(result);
