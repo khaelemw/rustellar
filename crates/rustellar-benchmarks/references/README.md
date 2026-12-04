@@ -54,6 +54,7 @@ versions gives the same files, to the last digit for the exact
 | `make_methods_wotan.py` | benchmarks: wotan on the window study's curves | `methods_*.csv` |
 | `make_bls_reference.py` | bls: astropy's BoxLeastSquares, and the surveys and injections | many (see the script) |
 | `make_bls_sparse_reference.py` | bls: the exact method on sparse curves, every box in exact rationals | `sparse_points.csv`, `sparse_power.csv` |
+| `make_bls_sbls_reference.py` | bls: Sparse BLS (Java, cloned and compiled; needs git and a JDK) on two sparse curves | `sbls_power.csv` |
 | `make_tls_injection_reference.py` | tls: TLS on injected transits | printed as Rust literals |
 | `make_tls_spectra_reference.py` | tls: TLS's spectra on fixed chi-squared arrays | printed as Rust literals |
 | `make_tls_many_reference.py` | benchmarks: TLS over many seeds | `tls_many.csv` |

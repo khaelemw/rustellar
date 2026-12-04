@@ -52,7 +52,7 @@ pub use box_fit::{BoxFit, TransitBox};
 pub use error::BlsError;
 pub use exact::BestBox;
 pub use grid::Durations;
-pub use search::{Bls, BlsResult, Method, Objective, Peak, SearchOptions};
+pub use search::{Bls, BlsResult, LongestScale, Method, Objective, Peak, SearchOptions};
 
 // Core's types, which this crate's API takes and returns: with them the
 // crate works on its own, without listing rustellar-core, and always with
