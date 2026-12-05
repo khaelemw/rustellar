@@ -1,7 +1,8 @@
 //! Astrometric orbits against exact values (mpmath, 50 digits): the fall
 //! in chi^2 at 450 trials, numpy's alongside; the linear fit at the truth,
 //! numpy's alongside; the background alone, numpy's and htof's alongside;
-//! and the orbit's offsets, orvara's alongside.
+//! the orbit's offsets, orvara's alongside; and the likelihood's `chi^2` at
+//! each trial's best orbit.
 
 use std::collections::BTreeMap;
 
@@ -50,6 +51,30 @@ fn searches() -> BTreeMap<String, (AstrometricPeriodogram, [f64; 3])> {
         out.insert(c[0].to_owned(), (search, [num(c[4]), num(c[5]), num(c[6])]));
     }
     out
+}
+
+/// `AstrometricLikelihood`'s `chi^2`, the background marginalised, at each
+/// trial's best orbit: the exact `chi^2_0` less the exact fall.
+#[test]
+fn likelihood_chi_squared_against_exact() {
+    let searches = searches();
+    let likelihoods: BTreeMap<&str, _> = searches
+        .iter()
+        .map(|(case, (search, _))| (case.as_str(), search.likelihood().unwrap()))
+        .collect();
+    let mut worst: BTreeMap<&str, f64> = BTreeMap::new();
+    for r in fields(TRIALS) {
+        let (search, _) = &searches[r[0]];
+        let exact = num(r[4]) - num(r[5]);
+        let fit = search.fit(num(r[1]), num(r[2]), num(r[3])).unwrap();
+        let ours = likelihoods[r[0]].chi_squared(fit.orbit().unwrap());
+        let slot = worst.entry(r[0]).or_insert(0.0);
+        *slot = slot.max((ours - exact).abs() / exact);
+    }
+    for (case, error) in &worst {
+        eprintln!("likelihood chi^2 at each trial's best orbit, {case}: {error:.2e}");
+        assert!(*error < 1e-13, "{case}: {error}");
+    }
 }
 
 #[test]

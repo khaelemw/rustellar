@@ -1,4 +1,4 @@
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 use std::num::NonZeroUsize;
 
 use crate::{
@@ -233,4 +233,51 @@ fn rejects_bad_input() {
         AstrometricPeriodogram::new(few),
         Err(OrbitError::TooFewPoints)
     );
+}
+
+/// The marginal log-likelihood against the normal equations written out,
+/// for along-scan data and a fixed position: `chi^2` from the residual of
+/// the two-parameter fit, and the determinant of `X^T X` directly.
+#[test]
+fn likelihood_matches_the_normal_equations() {
+    let orbit = AstrometricOrbit::from_campbell(90.0, 0.4, 7.0, 2.0, 0.8, 1.3, 0.6).unwrap();
+    let n = 40;
+    let time: Vec<f64> = (0..n).map(|i| 11.7 * f64::from(i)).collect();
+    let psi: Vec<f64> = (0..n).map(|i| 0.37 * f64::from(i * i)).collect();
+    let err: Vec<f64> = (0..n).map(|i| 0.1 + 0.01 * f64::from(i % 5)).collect();
+    let w: Vec<f64> = (0..n as usize)
+        .map(|i| {
+            let (s, c) = psi[i].sin_cos();
+            let noise = 0.05 * ((i * 7919) % 13) as f64 / 13.0 - 0.025;
+            s * 1.5 + c * (-0.7) + noise
+        })
+        .collect();
+    let data = Astrometry::along_scan(time.clone(), &w, &err, &psi).unwrap();
+    let likelihood = AstrometricPeriodogram::new(data)
+        .unwrap()
+        .with_motion(Motion::Static)
+        .unwrap()
+        .likelihood()
+        .unwrap();
+    // Whitened design columns (sin psi, cos psi) / err, data (w - orbit) / err.
+    let (mut a11, mut a12, mut a22, mut b1, mut b2, mut yy) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    let mut log_w = 0.0;
+    for i in 0..n as usize {
+        let (s, c) = psi[i].sin_cos();
+        let (ra, dec) = orbit.offset(time[i]);
+        let (x1, x2) = (s / err[i], c / err[i]);
+        let y = (w[i] - (s * ra + c * dec)) / err[i];
+        a11 += x1 * x1;
+        a12 += x1 * x2;
+        a22 += x2 * x2;
+        b1 += x1 * y;
+        b2 += x2 * y;
+        yy += y * y;
+        log_w -= err[i].ln();
+    }
+    let det = a11 * a22 - a12 * a12;
+    let chi2 = yy - (a22 * b1 * b1 - 2.0 * a12 * b1 * b2 + a11 * b2 * b2) / det;
+    let expected = -0.5 * chi2 - 0.5 * f64::from(n - 2) * TAU.ln() + log_w - 0.5 * det.ln();
+    assert!((likelihood.chi_squared(&orbit) - chi2).abs() < 1e-10 * chi2);
+    assert!((likelihood.log_likelihood(&orbit) - expected).abs() < 1e-10 * expected.abs());
 }

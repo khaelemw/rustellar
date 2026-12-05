@@ -1,6 +1,6 @@
 [package]
 name = "rustellar-joint"
-description = "Joint radial-velocity and transit posteriors in pure Rust: one orbit from light curves and velocities, sampled by ensemble MCMC"
+description = "Joint radial-velocity, transit and astrometric posteriors in pure Rust: one orbit from light curves or astrometry and velocities, sampled by ensemble MCMC"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,5 +1,6 @@
-//! Joint radial-velocity and transit posteriors: one planet's orbit from
-//! light curves and radial velocities together, sampled by ensemble MCMC.
+//! Joint radial-velocity, transit and astrometric posteriors: one
+//! companion's orbit from light curves or astrometry and radial velocities
+//! together, sampled by ensemble MCMC.
 //!
 //! A transit fixes the time of conjunction, the period (with more than one
 //! transit), `k`, the impact parameter and, through the duration, a mix of
@@ -8,21 +9,27 @@
 //! orbit's inclination and so the planet's true mass. This crate builds
 //! that posterior from the transit model of `rustellar-model` and the
 //! radial-velocity model of `rustellar-orbit`, for the samplers of
-//! `rustellar-mcmc`. Nothing is tied to an instrument.
+//! `rustellar-mcmc`. Astrometry gives the inclination too, and with the
+//! velocities the distance from the orbit alone: the star's orbit on the
+//! sky shares the velocities' period, eccentricity, `w` and conjunction,
+//! its background (offsets, proper motion, parallax) marginalised by
+//! `rustellar-orbit`'s `AstrometricLikelihood`. Nothing is tied to an
+//! instrument.
 //!
 //! In this crate:
 //!
 //! - [`JointPosterior`]: the posterior, from any number of light curves
 //!   (limb darkening per band, a baseline per curve, optional exposure
 //!   averaging) and velocity datasets (an offset each, optionally a
-//!   jitter), with an optional linear trend, priors on any coordinate
+//!   jitter) or one astrometric dataset, with an optional linear trend,
+//!   priors on any coordinate
 //!   ([`Coordinate`]), a stellar density prior and coordinates held fixed;
 //!   it implements [`rustellar_mcmc::LogProbability`].
 //! - [`JointParams`]: every parameter at one point, to and from the
 //!   sampled coordinates; [`LogLikelihoods`]: each dataset's
 //!   log-likelihood.
-//! - Derived quantities: the star's density, the inclination, and the
-//!   planet's mass.
+//! - Derived quantities: the star's density, the inclination, the planet's
+//!   mass and the orbital parallax.
 //!
 //! # Examples
 //!

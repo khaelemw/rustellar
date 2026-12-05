@@ -61,6 +61,7 @@ fn truth() -> JointParams {
         offsets: vec![10.0, -20.0],
         jitters: vec![0.0, 5.0],
         trend: 0.0,
+        ..Default::default()
     }
 }
 

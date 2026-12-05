@@ -79,6 +79,65 @@ pub struct Astrometry {
     /// The whitened measurement of each row.
     y: Vec<f64>,
     parallax: Option<(Vec<f64>, Vec<f64>)>,
+    /// The log of the whitening's determinant: minus half the log of the
+    /// covariance's.
+    log_whitening: f64,
+    /// The measurements as given, for a background removed before
+    /// whitening.
+    raw: Raw,
+}
+
+/// Astrometric measurements as given.
+#[derive(Debug, Clone, PartialEq)]
+enum Raw {
+    Positions {
+        ra: Vec<f64>,
+        dec: Vec<f64>,
+    },
+    AlongScan {
+        abscissa: Vec<f64>,
+        error: Vec<f64>,
+        /// The scan angle's sine and cosine.
+        direction: Vec<(f64, f64)>,
+    },
+}
+
+/// `a + b` exactly as a sum of two doubles (Knuth's two-sum).
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let v = s - a;
+    (s, (a - (s - v)) + (b - v))
+}
+
+/// A double-double accumulator: `hi + lo`.
+#[derive(Debug, Clone, Copy, Default)]
+struct Exact {
+    hi: f64,
+    lo: f64,
+}
+
+impl Exact {
+    /// Adds `a b`, the product split exactly by a fused multiply-add.
+    fn add_product(&mut self, a: f64, b: f64) {
+        let p = a * b;
+        let e = a.mul_add(b, -p);
+        let (s, t) = two_sum(self.hi, p);
+        self.hi = s;
+        self.lo += t + e;
+    }
+
+    fn value(self) -> f64 {
+        self.hi + self.lo
+    }
+}
+
+/// A sum carried in double-double.
+fn compensated(values: impl IntoIterator<Item = f64>) -> f64 {
+    let mut total = Exact::default();
+    for v in values {
+        total.add_product(v, 1.0);
+    }
+    total.value()
 }
 
 fn finite(values: &[f64]) -> Result<(), OrbitError> {
@@ -137,6 +196,7 @@ impl Astrometry {
         }
         let mut rows = Vec::with_capacity(2 * n);
         let mut y = Vec::with_capacity(2 * n);
+        let mut log_whitening = Vec::with_capacity(n);
         for i in 0..n {
             let rho = correlation.map_or(0.0, |c| c[i]);
             // The inverse of the covariance's Cholesky factor, row by row.
@@ -144,6 +204,7 @@ impl Astrometry {
             let u1 = 1.0 / ra_error[i];
             let u2 = -rho / (ra_error[i] * s);
             let v2 = 1.0 / (dec_error[i] * s);
+            log_whitening.push((u1 * v2).ln());
             rows.push((i, u1, 0.0));
             y.push(u1 * ra[i]);
             rows.push((i, u2, v2));
@@ -154,6 +215,11 @@ impl Astrometry {
             rows,
             y,
             parallax: None,
+            log_whitening: compensated(log_whitening),
+            raw: Raw::Positions {
+                ra: ra.to_vec(),
+                dec: dec.to_vec(),
+            },
         })
     }
 
@@ -182,9 +248,10 @@ impl Astrometry {
         finite(abscissa)?;
         finite(scan_angle)?;
         positive(error)?;
+        let direction: Vec<(f64, f64)> = scan_angle.iter().map(|a| a.sin_cos()).collect();
         let rows = (0..n)
             .map(|i| {
-                let (s, c) = scan_angle[i].sin_cos();
+                let (s, c) = direction[i];
                 (i, s / error[i], c / error[i])
             })
             .collect();
@@ -194,6 +261,12 @@ impl Astrometry {
             rows,
             y,
             parallax: None,
+            log_whitening: -compensated(error.iter().map(|e| e.ln())),
+            raw: Raw::AlongScan {
+                abscissa: abscissa.to_vec(),
+                error: error.to_vec(),
+                direction,
+            },
         })
     }
 
@@ -485,6 +558,7 @@ pub struct AstrometricPeriodogram {
 }
 
 /// The background's QR and what follows from it, shared by every trial.
+#[derive(Debug, Clone, PartialEq)]
 struct Setup {
     /// Per epoch, the whitened background design's QR.
     background: Householder,
@@ -904,6 +978,102 @@ impl AstrometricPeriodogram {
         self.solve(Some((kepler, period, time_of_periastron)))
     }
 
+    /// The log-likelihood of any orbit given these data, with the background
+    /// (this periodogram's motion, and the parallax if the data have its
+    /// factors) marginalised: see [`AstrometricLikelihood`].
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Degenerate`] as for
+    /// [`AstrometricPeriodogram::chi_squared_null`].
+    pub fn likelihood(&self) -> Result<AstrometricLikelihood, OrbitError> {
+        let setup = self.setup()?;
+        let m = self.data.len();
+        let p = setup.p;
+        // The background fitted to the data, taken off the measurements as
+        // given in double-double before whitening: what is left, and so
+        // its rounding, is the size of the orbit and the noise, not of the
+        // positions.
+        let mut z = self.data.y.clone();
+        setup.background.apply_transpose(&mut z);
+        let beta = setup.background.solve(&z).unwrap_or_else(|| vec![0.0; p]);
+        let residual = self.residual(&beta);
+        #[allow(clippy::cast_precision_loss)]
+        let half = 0.5 * (m - p) as f64;
+        let constant = compensated([
+            self.data.log_whitening,
+            -half * TAU.ln(),
+            -compensated((0..p).map(|j| setup.background.diagonal(j).abs().ln())),
+        ]);
+        Ok(AstrometricLikelihood {
+            data: self.data.clone(),
+            setup,
+            residual,
+            constant,
+        })
+    }
+
+    /// `(ra, dec)` at epoch `i` less the background `beta`, in
+    /// double-double, rounded.
+    fn less_background(&self, beta: &[f64], i: usize, ra: f64, dec: f64) -> (f64, f64) {
+        let tau = self.data.time[i] - self.reference;
+        let mut x = Exact { hi: ra, lo: 0.0 };
+        let mut y = Exact { hi: dec, lo: 0.0 };
+        x.add_product(-beta[0], 1.0);
+        y.add_product(-beta[1], 1.0);
+        let mut k = 2;
+        if self.motion != Motion::Static {
+            x.add_product(-beta[k], tau);
+            y.add_product(-beta[k + 1], tau);
+            k += 2;
+        }
+        if self.motion == Motion::Accelerated {
+            let half = 0.5 * tau * tau;
+            x.add_product(-beta[k], half);
+            y.add_product(-beta[k + 1], half);
+            k += 2;
+        }
+        if let Some((pa, pd)) = &self.data.parallax {
+            x.add_product(-beta[k], pa[i]);
+            y.add_product(-beta[k], pd[i]);
+        }
+        (x.value(), y.value())
+    }
+
+    /// The whitened measurements less the background `beta`, the
+    /// subtraction done before whitening.
+    fn residual(&self, beta: &[f64]) -> Vec<f64> {
+        match &self.data.raw {
+            Raw::Positions { ra, dec } => self
+                .data
+                .rows
+                .iter()
+                .map(|&(i, u, v)| {
+                    let (x, y) = self.less_background(beta, i, ra[i], dec[i]);
+                    u.mul_add(x, v * y)
+                })
+                .collect(),
+            Raw::AlongScan {
+                abscissa,
+                error,
+                direction,
+            } => (0..abscissa.len())
+                .map(|i| {
+                    // The background along the scan: (0, 0) less it, negated.
+                    let (x, y) = self.less_background(beta, i, 0.0, 0.0);
+                    let (s, c) = direction[i];
+                    let mut w = Exact {
+                        hi: abscissa[i],
+                        lo: 0.0,
+                    };
+                    w.add_product(s, x);
+                    w.add_product(c, y);
+                    w.value() / error[i]
+                })
+                .collect(),
+        }
+    }
+
     /// The linear fit of the background alone, with no orbit.
     ///
     /// # Errors
@@ -1175,5 +1345,85 @@ impl AstrometricFit {
             }
         }
         Some(out)
+    }
+}
+
+/// The log-likelihood of an astrometric orbit given astrometric data, with
+/// the linear background (offsets, proper motion, acceleration, parallax)
+/// marginalised under flat priors of unit density in the data's units:
+///
+/// `ln L = -chi^2 / 2 - (n - p) ln(2 pi) / 2 + ln|W| - ln|R|`
+///
+/// with `chi^2` the least over the background at that orbit, `n`
+/// measurements, `p` background parameters, `W` the whitening (the inverse
+/// of the covariance's Cholesky factor) and `R` the whitened background
+/// design's triangular factor. The background design does not depend on
+/// the orbit, so this is also the profile likelihood up to a constant; the
+/// background's QR is computed once, and each orbit costs `O(n p)`.
+///
+/// For sampling an orbit's posterior, as `rustellar-joint` does with radial
+/// velocities.
+///
+/// # Examples
+///
+/// ```
+/// use rustellar_orbit::{AstrometricOrbit, AstrometricPeriodogram, Astrometry};
+///
+/// let orbit = AstrometricOrbit::from_campbell(300.0, 0.2, 50.0, 1.0, 0.9, 0.4, 1.2)?;
+/// let time: Vec<f64> = (0..60).map(|i| 17.3 * f64::from(i)).collect();
+/// let (ra, dec): (Vec<f64>, Vec<f64>) = time
+///     .iter()
+///     .map(|&t| {
+///         let (x, y) = orbit.offset(t);
+///         (x + 3.0 + 0.002 * t, y - 1.0)
+///     })
+///     .unzip();
+/// let data = Astrometry::positions(time, &ra, &dec, &[0.1; 60], &[0.1; 60], None)?;
+/// let likelihood = AstrometricPeriodogram::new(data)?.likelihood()?;
+/// // The true orbit fits exactly; a smaller one does not.
+/// assert!(likelihood.chi_squared(&orbit) < 1e-20);
+/// let smaller = AstrometricOrbit::from_campbell(300.0, 0.2, 50.0, 0.9, 0.9, 0.4, 1.2)?;
+/// assert!(likelihood.log_likelihood(&smaller) < likelihood.log_likelihood(&orbit));
+/// # Ok::<(), rustellar_orbit::OrbitError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct AstrometricLikelihood {
+    data: Astrometry,
+    setup: Setup,
+    /// The whitened measurements less a fitted background, subtracted
+    /// before whitening.
+    residual: Vec<f64>,
+    /// Every term but `-chi^2 / 2`.
+    constant: f64,
+}
+
+impl AstrometricLikelihood {
+    /// The data.
+    #[must_use]
+    pub const fn data(&self) -> &Astrometry {
+        &self.data
+    }
+
+    /// The least `chi^2` over the background with `orbit` subtracted.
+    #[must_use]
+    pub fn chi_squared(&self, orbit: &AstrometricOrbit) -> f64 {
+        let mut r = self.residual.clone();
+        let mut last = usize::MAX;
+        let (mut ra, mut dec) = (0.0, 0.0);
+        for (value, &(i, u, v)) in r.iter_mut().zip(&self.data.rows) {
+            if i != last {
+                (ra, dec) = orbit.offset(self.data.time[i]);
+                last = i;
+            }
+            *value -= u.mul_add(ra, v * dec);
+        }
+        self.setup.background.apply_transpose(&mut r);
+        dot(&r[self.setup.p..], &r[self.setup.p..])
+    }
+
+    /// The log-likelihood of `orbit`, the background marginalised.
+    #[must_use]
+    pub fn log_likelihood(&self, orbit: &AstrometricOrbit) -> f64 {
+        (-0.5f64).mul_add(self.chi_squared(orbit), self.constant)
     }
 }

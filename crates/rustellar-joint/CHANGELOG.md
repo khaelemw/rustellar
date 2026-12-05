@@ -6,7 +6,7 @@ All notable changes to this crate are recorded here. The format follows
 
 ## 0.1.0 - Unreleased
 
-Initial release: joint radial-velocity and transit posteriors.
+Initial release: joint radial-velocity, transit and astrometric posteriors.
 
 ### Added
 
@@ -16,4 +16,8 @@ Initial release: joint radial-velocity and transit posteriors.
   dataset, an optional trend, priors, a stellar density prior and fixed
   coordinates; the star's density, the inclination and the planet's mass
   at any point; starting walkers.
+- `JointPosterior::with_astrometry`: the star's orbit on the sky with the
+  velocities, its background marginalised (`rustellar-orbit`'s
+  `AstrometricLikelihood`); the inclination from it, and
+  `orbital_parallax`.
 - `Coordinate`, `JointParams`, `LogLikelihoods`, `JointError`.
