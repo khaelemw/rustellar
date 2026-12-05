@@ -110,14 +110,13 @@ fn exact(row: &Row, normalization: Normalization) -> f64 {
     }
 }
 
-/// How far `got` may be from `want`: ten roundings of the peak, and four
-/// more over the terms' independence (a fit whose terms nearly depend on
-/// each other moves by about a rounding of the terms over their
-/// independence: three points with three parameters, say); for the
-/// normalisations that divide by the chi-squared left, also as many
-/// roundings of the flux as that is smaller than the reference's.
+/// How far `got` may be from `want`: ten roundings of the peak, as for one
+/// band, however nearly the fit's terms depend on each other (where they
+/// do, the fit is made in double-double); for the normalisations that
+/// divide by the chi-squared left, also as many roundings of the flux as
+/// that is smaller than the reference's.
 fn allowed(row: &Row, normalization: Normalization, want: f64, peak: f64) -> f64 {
-    let base = 1e-14 * peak + 4.0 * f64::EPSILON * peak / row.independence;
+    let base = 1e-14 * peak;
     match normalization {
         Normalization::Model | Normalization::Log => {
             base + 8.0 * f64::EPSILON * (row.chi2_ref / row.chi2).sqrt() * want
@@ -126,9 +125,10 @@ fn allowed(row: &Row, normalization: Normalization, want: f64, peak: f64) -> f64
     }
 }
 
-/// Terms degenerate to f64 rounding.
+/// Terms that depend on each other to below the kernels' accuracy (about
+/// 4e-18): the exact fit there turns on digits no double-double holds.
 fn degenerate(row: &Row) -> bool {
-    row.independence < 1e-12
+    row.independence < 1e-16
 }
 
 /// `|a - b|` over `scale`, or over `|b|` if larger; 0 where both are the
@@ -228,11 +228,10 @@ fn exact_against_forty_digits_and_astropy() {
             }
         }
     }
-    // Only the few case at 2.5 cycles per day with independent bands and a
-    // floating mean: a band of three points whose terms there depend on its
-    // offset to rounding. (The even band's Nyquist frequency is not: its
-    // sine is zero at its points, and the cosine alone is fitted.)
-    assert_eq!(skipped, 1);
+    // None: even the few case at 2.5 cycles per day, whose terms are
+    // independent only to about 1e-15, is fitted in double-double and
+    // within ten roundings of the 40-digit power.
+    assert_eq!(skipped, 0);
 }
 
 #[test]

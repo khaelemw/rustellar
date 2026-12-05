@@ -15,6 +15,15 @@ All notable changes to this crate are recorded here. The format follows
   grid, and each band's sinusoid with standard errors.
 - `LsError::NoBands`.
 
+### Changed
+
+- Where the sinusoid's terms nearly depend on each other (few points,
+  aliases, frequencies below 1 / T), the fit is made with the terms in
+  double-double and projected by Gram-Schmidt twice: the power keeps its
+  digits at any independence, where it lost about a rounding of the terms
+  over the independence (3e-14 of the peak on three points). The power at
+  every other frequency is unchanged, bit for bit.
+
 ## 0.1.0 - 2026-11-23
 
 Initial release.

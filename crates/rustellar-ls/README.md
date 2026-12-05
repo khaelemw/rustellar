@@ -74,6 +74,15 @@ so that rounding error doesn't grow with the data:
 - The weighted mean is subtracted at twice `f64` precision.
 - Where one of the sinusoid's terms is constant across all points (the
   Nyquist frequency of even sampling), only the other term is fitted.
+- Where the cosine, sine and mean nearly depend on each other (few points,
+  aliases, frequencies below 1 / T), the normal equations would lose about
+  a rounding of the terms over their independence. There (an independence
+  below 0.1, read off the sums already formed) the fit is made again with
+  the terms in double-double: the phase from the exact product, the time's
+  own rounding against the centre kept, and sine and cosine from their
+  Taylor series to about 1e-32. The terms are centred twice and projected
+  by Gram-Schmidt twice. This takes no measurable time, since few
+  frequencies need it.
 
 This is compared with the same least squares at 40 digits on six seeded
 cases (uneven sampling, BJD-sized times, a near-perfect sinusoid,
@@ -85,19 +94,20 @@ periodogram's peak (floating mean, standard normalisation):
 | Case | rustellar-ls | astropy slow | astropy cython | astropy fast |
 |---|--:|--:|--:|--:|
 | Uneven sampling | 6e-16 | 5e-15 | 1e-14 | 3e-3 |
-| BJD-sized times | 3e-16 | 2e-10 | 2e-10 | 3e-3 |
-| Near-perfect sinusoid | 3e-16 | 5e-15 | 5e-15 | 5e-2 |
-| Far below 1 / T | 8e-16 | 0.18 | 0.18 | 0.20 |
+| BJD-sized times | 1e-16 | 2e-10 | 2e-10 | 3e-3 |
+| Near-perfect sinusoid | 4e-16 | 5e-15 | 5e-15 | 5e-2 |
+| Far below 1 / T | 1e-15 | 0.18 | 0.18 | 0.20 |
 | Even sampling, Nyquist | 4e-16 | NaN | NaN | 0.51 |
-| Five points | 6e-16 | 5e-15 | 1e-14 | 9e-2 |
+| Five points | 9e-16 | 2e-2 | 2e-2 | 9e-2 |
 
 Every mean option and normalisation is within ten rounding errors of the
-peak. (The model and log normalisations, which divide by the remaining
-chi-squared, are also within a few rounding errors relative to the flux
-over the residuals.) One frequency is left out: five points at 2.5
-cycles per day, where the fit's terms are dependent to 1e-15 and the
-exact answer depends on digits that no `f64` calculation keeps. There all
-four methods agree with each other but not with the 40-digit value.
+peak at every frequency. (The model and log normalisations, which divide
+by the remaining chi-squared, are also within a few rounding errors
+relative to the flux over the residuals.) That includes five points at
+2.5 cycles per day, where the fit's terms are independent only to 2e-15,
+so the exact answer turns on the times' last digits. Fitted in
+double-double it is within 5e-16 of the 40-digit value, where astropy is
+off by 2e-2.
 
 The fast method's largest error in the standard normalisation on the same
 cases (floating mean), against astropy's fast method above:
@@ -221,12 +231,12 @@ standard normalisation):
 | Awkward bands | shared | 5e-16 | 4e-6 | 3e-15 |
 | | independent | 4e-16 | 2e-5 | 6e3 |
 | Three to five points | shared | 2e-15 | 8e-5 | 2e-15 |
-| | independent | 3e-14 | 8e-3 | 1e-13 |
+| | independent | 2e-15 | 5e-2 | 5e-2 |
 
-Every mean and normalisation is within ten rounding errors of the peak,
-plus four over how nearly the fit's terms depend on each other (three
-points with three parameters, in the last case). One frequency is left
-out, where they depend on each other to rounding. Without the penalty
+Every mean and normalisation is within ten rounding errors of the peak at
+every frequency, as for one band. That holds however nearly the fit's
+terms depend on each other: the last case has a band of five points
+whose terms at 2.5 cycles per day are independent only to 3e-15. Without the penalty
 astropy's independent model is singular, and on some cases its power is
 meaningless. The peaks are refined to within 4e-13 of 1 / T of the
 40-digit peak, their powers within 6e-16, and each band's offset,
