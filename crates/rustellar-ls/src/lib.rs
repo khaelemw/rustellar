@@ -26,7 +26,9 @@
 //!   peak so high ([`FalseAlarm`]: Baluev 2008, Davies, naive, single).
 //! - [`Multiband`]: several bands at once (VanderPlas & Ivezic 2015), one
 //!   sinusoid for all or each its own ([`BandModel`]), each band with its
-//!   own offset; its power, peaks and each band's sinusoid, exactly.
+//!   own offset; its power, peaks and each band's sinusoid, exactly, and
+//!   its power on an even grid within a tolerance
+//!   ([`Multiband::power_fast`]).
 //!
 //! # Examples
 //!

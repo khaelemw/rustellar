@@ -12,3 +12,5 @@ multiband shared 100 x 10000,astropy 7.2.0,0.5257354000004852
 multiband independent 100 x 10000,astropy 7.2.0,0.7912947000004351
 multiband shared 1000 x 10000,astropy 7.2.0,1.302276600001278
 multiband independent 1000 x 10000,astropy 7.2.0,2.3448752999993303
+multiband fast 1000 x 100000,astropy 7.2.0,0.21540760000016235
+multiband fast 100000 x 1000000,astropy 7.2.0,4.346476700000039

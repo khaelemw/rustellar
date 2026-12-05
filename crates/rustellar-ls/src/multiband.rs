@@ -8,6 +8,7 @@ use std::num::NonZeroUsize;
 use rustellar_core::LightCurve;
 
 use crate::conditioned;
+use crate::fast::{Grid, Local, Sums, fill_exact};
 use crate::model::covariance;
 use crate::parallel::{run_all, threads_for};
 use crate::peaks::{Refine, refined, slope_from};
@@ -216,6 +217,142 @@ impl Multiband {
             power,
             normalization,
         }
+    }
+
+    /// The power at each frequency of an even grid, each within `tolerance`
+    /// of the exact power in the standard normalisation, in
+    /// `O(n + B m log m)` for `n` points in all, `B` bands and `m`
+    /// frequencies, as
+    /// [`LombScargle::power_fast`](crate::LombScargle::power_fast) does for
+    /// one band.
+    ///
+    /// Each band's sums come from its own three non-uniform FFTs on one
+    /// plan. With [`BandModel::Shared`] the bands' sums and their error
+    /// bounds add, and where the bound on the power's error exceeds
+    /// `tolerance` the frequency is fitted exactly, as
+    /// [`power`](Self::power). With [`BandModel::Independent`] each band
+    /// is held to an equal share of the tolerance and fitted exactly on its
+    /// own where it is not, so a small band costs little however often.
+    /// The model and log normalisations divide by the chi-squared left,
+    /// and are as accurate as that.
+    ///
+    /// # Errors
+    ///
+    /// - [`LsError::NotUniform`] unless `frequencies` is an even grid
+    ///   ([`Frequencies::uniform`]).
+    /// - [`LsError::NotPositive`] or [`LsError::NonFinite`] if `tolerance`
+    ///   is not above zero and finite.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustellar_ls::{BandModel, Frequencies, LightCurve, Mean, Multiband, Normalization};
+    ///
+    /// let signal = |t: f64| 0.02 * (std::f64::consts::TAU * 0.37 * t).sin();
+    /// let g: Vec<f64> = (0..400).map(|i| 0.73 * f64::from(i) + 0.1 * f64::from(i % 7)).collect();
+    /// let r: Vec<f64> = (0..300).map(|i| 0.91 * f64::from(i) + 0.2).collect();
+    /// let bands = [
+    ///     LightCurve::from_days(g.clone(), g.iter().map(|&t| 15.0 + signal(t)).collect(), vec![1e-3; 400])?,
+    ///     LightCurve::from_days(r.clone(), r.iter().map(|&t| 14.2 + signal(t)).collect(), vec![2e-3; 300])?,
+    /// ];
+    /// let grid = Frequencies::uniform(0.01, 1e-4, 5000)?;
+    /// for model in [BandModel::Shared, BandModel::Independent] {
+    ///     let mb = Multiband::new(&bands, Mean::Floating, model)?;
+    ///     let fast = mb.power_fast(&grid, Normalization::Standard, 1e-9)?;
+    ///     let exact = mb.power(&grid, Normalization::Standard);
+    ///     for (a, b) in fast.power().iter().zip(exact.power()) {
+    ///         assert!((a - b).abs() <= 1e-9);
+    ///     }
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn power_fast(
+        &self,
+        frequencies: &Frequencies,
+        normalization: Normalization,
+        tolerance: f64,
+    ) -> Result<Periodogram, LsError> {
+        let threads = self.threads.get();
+        let grid = Grid::new(frequencies, tolerance, threads)?;
+        let residual = matches!(normalization, Normalization::Model | Normalization::Log);
+        let allowed = tolerance * self.chi2_ref;
+        let fits = match self.model {
+            BandModel::Independent => {
+                #[expect(clippy::cast_precision_loss, reason = "a band count")]
+                let share = allowed / self.bands.len() as f64;
+                let mut total = vec![[Sum::default(); 2]; frequencies.len()];
+                for band in &self.bands {
+                    let fits = band.fast_fits(&grid, frequencies, share, residual, threads);
+                    for (t, fit) in total.iter_mut().zip(fits) {
+                        t[0].add(fit.reduction);
+                        t[1].add(fit.chi2);
+                    }
+                }
+                total
+                    .into_iter()
+                    .map(|[reduction, chi2]| Fit {
+                        reduction: reduction.value(),
+                        chi2: chi2.value(),
+                    })
+                    .collect()
+            }
+            BandModel::Shared => self.shared_fast(&grid, frequencies, allowed, residual, threads),
+        };
+        Ok(Periodogram {
+            frequencies: frequencies.clone(),
+            power: fits
+                .into_iter()
+                .map(|fit| self.normalized(fit, normalization))
+                .collect(),
+            normalization,
+        })
+    }
+
+    /// The shared fit at each frequency of the grid from every band's
+    /// transforms, their sums and bounds added; exact wherever the bound on
+    /// the reduction's error exceeds `allowed`.
+    fn shared_fast(
+        &self,
+        grid: &Grid,
+        frequencies: &Frequencies,
+        allowed: f64,
+        residual: bool,
+        threads: usize,
+    ) -> Vec<Fit> {
+        let sums: Vec<Sums> = self
+            .bands
+            .iter()
+            .map(|band| band.transforms(grid, threads))
+            .collect();
+        #[expect(clippy::cast_precision_loss, reason = "a point count")]
+        let n = self.points as f64;
+        let mut fits = vec![Fit::default(); frequencies.len()];
+        let mut exact = Vec::new();
+        for (k, fit) in fits.iter_mut().enumerate() {
+            let mut local = Local::default();
+            for (band, s) in self.bands.iter().zip(&sums) {
+                local += band.local(s, k, grid.bound);
+            }
+            match local.bounded(n, allowed) {
+                Some(reduction) => {
+                    *fit = Fit {
+                        reduction,
+                        chi2: self.chi2_ref - reduction,
+                    };
+                }
+                None => exact.push(k),
+            }
+        }
+        let wide = has_avx2();
+        fill_exact(
+            &exact,
+            &mut fits,
+            threads,
+            self.points,
+            || self.buffers(),
+            |k, buffers| self.fit(frequencies.get(k), residual, wide, buffers),
+        );
+        fits
     }
 
     /// The `count` highest peaks of `periodogram` (computed from this

@@ -61,48 +61,71 @@ impl LombScargle {
         normalization: Normalization,
         tolerance: f64,
     ) -> Result<Periodogram, LsError> {
-        if !tolerance.is_finite() {
-            return Err(LsError::NonFinite { name: "tolerance" });
-        }
-        if tolerance <= 0.0 {
-            return Err(LsError::NotPositive { name: "tolerance" });
-        }
-        let Some(step) = frequencies.uniform_step() else {
-            return Err(LsError::NotUniform);
-        };
-        let count = frequencies.len();
-        let start = frequencies.min();
-        // The transforms to a hundredth of the tolerance: a power's error
-        // is a few times theirs where the fit is well conditioned.
-        let accuracy = (0.01 * tolerance).max(SMALLEST);
         let threads = self.threads.get();
-        let plan = Nufft::new(count, accuracy, threads);
-        let half = plan.modes() / 2;
-        // Frequencies `centre + m step`, m from -half: f_k at m = k - half.
-        #[expect(clippy::cast_precision_loss, reason = "at most a billion")]
-        let centre = start + half as f64 * step;
-        let sums = self.transforms(&plan, centre, step);
-        let bound = 2.0 * accuracy;
-        let mut power = vec![f64::NAN; count];
+        let grid = Grid::new(frequencies, tolerance, threads)?;
+        let residual = matches!(normalization, Normalization::Model | Normalization::Log);
+        let fits = self.fast_fits(
+            &grid,
+            frequencies,
+            tolerance * self.chi2_ref,
+            residual,
+            threads,
+        );
+        Ok(Periodogram {
+            frequencies: frequencies.clone(),
+            power: fits
+                .into_iter()
+                .map(|fit| self.normalized(fit, normalization))
+                .collect(),
+            normalization,
+        })
+    }
+
+    /// The fit at each frequency of the grid, each reduction within
+    /// `allowed` (in scaled weights) of the exact one: from the transforms
+    /// where their bound allows, else exact; the chi-squared left exact
+    /// there if `residual`, else the reference less the reduction.
+    pub(crate) fn fast_fits(
+        &self,
+        grid: &Grid,
+        frequencies: &Frequencies,
+        allowed: f64,
+        residual: bool,
+        threads: usize,
+    ) -> Vec<Fit> {
+        let sums = self.transforms(grid, threads);
+        #[expect(clippy::cast_precision_loss, reason = "a point count")]
+        let n = self.time.len() as f64;
+        let mut fits = vec![Fit::default(); frequencies.len()];
         let mut exact = Vec::new();
-        for (k, p) in power.iter_mut().enumerate() {
-            match self.fit_from_sums(&sums, k, bound, tolerance) {
-                Some(fit) => *p = self.normalized(fit, normalization),
+        for (k, fit) in fits.iter_mut().enumerate() {
+            match self.local(&sums, k, grid.bound).bounded(n, allowed) {
+                Some(reduction) => {
+                    *fit = Fit {
+                        reduction,
+                        chi2: self.chi2_ref - reduction,
+                    };
+                }
                 None => exact.push(k),
             }
         }
-        self.fill_exact(frequencies, normalization, &exact, &mut power);
-        Ok(Periodogram {
-            frequencies: frequencies.clone(),
-            power,
-            normalization,
-        })
+        let wide = has_avx2();
+        fill_exact(
+            &exact,
+            &mut fits,
+            threads,
+            self.time.len(),
+            || Buffer::new(self.time.len()),
+            |k, buffer| self.fit(frequencies.get(k), residual, wide, buffer),
+        );
+        fits
     }
 
     /// The three transforms' sums at each mode: `sum w e`, `sum w y e` at
     /// the frequencies and `sum w e` at twice them, `e` the turn of each
     /// point at the frequency.
-    fn transforms(&self, plan: &Nufft, centre: f64, step: f64) -> Sums {
+    pub(crate) fn transforms(&self, grid: &Grid, threads: usize) -> Sums {
+        let (centre, step) = (grid.centre, grid.step);
         let n = self.time.len();
         let mut once = Vec::with_capacity(n);
         let mut twice = Vec::with_capacity(n);
@@ -132,9 +155,8 @@ impl LombScargle {
             wy.push(Complex::new(wi * y * e.re, wi * y * e.im));
             w2.push(Complex::new(wi * e2.re, wi * e2.im));
         }
-        let threads = self.threads.get();
-        let [w, wy] = plan.run(&once, [&w, &wy], threads);
-        let [w2] = plan.run(&twice, [&w2], threads);
+        let [w, wy] = grid.plan.run(&once, [&w, &wy], threads);
+        let [w2] = grid.plan.run(&twice, [&w2], threads);
         let weight_sum = self.weight.iter().sum();
         let flux_sum = self
             .weight
@@ -151,15 +173,14 @@ impl LombScargle {
         }
     }
 
-    /// The fit at mode `k` from the sums, or `None` if its bound on the
-    /// standard power's error exceeds `tolerance` (with the sums' error
-    /// `bound` times the strengths' sizes).
-    fn fit_from_sums(&self, sums: &Sums, k: usize, bound: f64, tolerance: f64) -> Option<Fit> {
+    /// The normal equations' sums at mode `k`, with their errors (the sums'
+    /// error `bound` times the strengths' sizes).
+    pub(crate) fn local(&self, sums: &Sums, k: usize, bound: f64) -> Local {
         let (a, b, c) = (sums.w[k], sums.wy[k], sums.w2[k]);
         let w = sums.weight_sum;
-        let (cc, ss, cs, yc, ys, d_matrix);
         // The sums' errors: the transforms' times their strengths' sizes.
         let (dw, dy) = (bound * w, bound * sums.flux_sum);
+        let (cc, ss, cs, d_matrix);
         if self.mean == Mean::Floating {
             let (mc, ms) = (a.re / w, a.im / w);
             cc = 0.5 * (w + c.re) - a.re * mc;
@@ -172,7 +193,106 @@ impl LombScargle {
             cs = 0.5 * c.im;
             d_matrix = 0.5 * dw;
         }
-        (yc, ys) = (b.re, b.im);
+        Local {
+            cc,
+            cs,
+            ss,
+            yc: b.re,
+            ys: b.im,
+            d_matrix,
+            dy,
+        }
+    }
+}
+
+/// An even grid's transforms: their plan, the grid's middle and step (the
+/// frequencies `centre + m step`, `m` from `-modes / 2`), and the bound on
+/// each sum's error over its strengths' size.
+pub(crate) struct Grid {
+    plan: Nufft,
+    pub(crate) centre: f64,
+    pub(crate) step: f64,
+    pub(crate) bound: f64,
+}
+
+impl Grid {
+    /// The plan for `frequencies` to `tolerance` on the standard power.
+    ///
+    /// # Errors
+    ///
+    /// - [`LsError::NotUniform`] unless `frequencies` is an even grid.
+    /// - [`LsError::NotPositive`] or [`LsError::NonFinite`] if `tolerance`
+    ///   is not above zero and finite.
+    pub(crate) fn new(
+        frequencies: &Frequencies,
+        tolerance: f64,
+        threads: usize,
+    ) -> Result<Self, LsError> {
+        if !tolerance.is_finite() {
+            return Err(LsError::NonFinite { name: "tolerance" });
+        }
+        if tolerance <= 0.0 {
+            return Err(LsError::NotPositive { name: "tolerance" });
+        }
+        let Some(step) = frequencies.uniform_step() else {
+            return Err(LsError::NotUniform);
+        };
+        // The transforms to a hundredth of the tolerance: a power's error
+        // is a few times theirs where the fit is well conditioned.
+        let accuracy = (0.01 * tolerance).max(SMALLEST);
+        let plan = Nufft::new(frequencies.len(), accuracy, threads);
+        let half = plan.modes() / 2;
+        // Frequencies `centre + m step`, m from -half: f_k at m = k - half.
+        #[expect(clippy::cast_precision_loss, reason = "at most a billion")]
+        let centre = frequencies.min() + half as f64 * step;
+        Ok(Self {
+            plan,
+            centre,
+            step,
+            bound: 2.0 * accuracy,
+        })
+    }
+}
+
+/// The normal equations' sums at one frequency (centred on the offsets if
+/// floating), with bounds on the matrix's error (`d_matrix`, each entry)
+/// and the right-hand side's (`dy`). Bands' sums add.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Local {
+    pub(crate) cc: f64,
+    pub(crate) cs: f64,
+    pub(crate) ss: f64,
+    pub(crate) yc: f64,
+    pub(crate) ys: f64,
+    pub(crate) d_matrix: f64,
+    pub(crate) dy: f64,
+}
+
+impl std::ops::AddAssign for Local {
+    fn add_assign(&mut self, o: Self) {
+        self.cc += o.cc;
+        self.cs += o.cs;
+        self.ss += o.ss;
+        self.yc += o.yc;
+        self.ys += o.ys;
+        self.d_matrix += o.d_matrix;
+        self.dy += o.dy;
+    }
+}
+
+impl Local {
+    /// The reduction in chi-squared from these sums (`n` points), or
+    /// `None` unless its bound on the error is within `allowed`.
+    pub(crate) fn bounded(&self, n: f64, allowed: f64) -> Option<f64> {
+        let Self {
+            cc,
+            cs,
+            ss,
+            yc,
+            ys,
+            d_matrix,
+            dy,
+        } = *self;
         let trace = cc + ss;
         let det = cc * ss - cs * cs;
         // The fit is known only if the matrix's smaller eigenvalue is well
@@ -180,55 +300,44 @@ impl LombScargle {
         if det.is_nan() || det <= 0.0 || det / trace <= 4.0 * d_matrix {
             return None;
         }
-        #[expect(clippy::cast_precision_loss, reason = "a point count")]
-        let (beta, gamma) = solve(cc, cs, ss, yc, ys, self.time.len() as f64);
+        let (beta, gamma) = solve(cc, cs, ss, yc, ys, n);
         let reduction = (beta * yc + gamma * ys).max(0.0);
         let size = beta.abs() + gamma.abs();
         // First order in the errors, doubled: 2 x . db + x . dA x.
         let error = 2.0 * (2.0 * size * dy + size * size * d_matrix);
-        if error > tolerance * self.chi2_ref {
-            return None;
-        }
-        Some(Fit {
-            reduction,
-            chi2: self.chi2_ref - reduction,
-        })
+        (error <= allowed).then_some(reduction)
     }
+}
 
-    /// The exact powers at the grid's `indices`, on all cores.
-    fn fill_exact(
-        &self,
-        frequencies: &Frequencies,
-        normalization: Normalization,
-        indices: &[usize],
-        power: &mut [f64],
-    ) {
-        if indices.is_empty() {
-            return;
+/// The exact fits at `indices`, `fit(k, buffer)` on up to `threads`
+/// threads with a buffer from `buffer` each, `points` the work per fit.
+pub(crate) fn fill_exact<B>(
+    indices: &[usize],
+    fits: &mut [Fit],
+    threads: usize,
+    points: usize,
+    buffer: impl Fn() -> B + Sync,
+    fit: impl Fn(usize, &mut B) -> Fit + Sync,
+) {
+    if indices.is_empty() {
+        return;
+    }
+    let threads = threads_for(threads, indices.len() * points, GRAIN);
+    let chunk = indices.len().div_ceil(threads);
+    let (buffer, fit) = (&buffer, &fit);
+    let results = run_all(indices.chunks(chunk).map(|part| {
+        move || {
+            let mut b = buffer();
+            part.iter().map(|&k| fit(k, &mut b)).collect::<Vec<_>>()
         }
-        let residual = matches!(normalization, Normalization::Model | Normalization::Log);
-        let wide = has_avx2();
-        let threads = threads_for(self.threads.get(), indices.len() * self.time.len(), GRAIN);
-        let chunk = indices.len().div_ceil(threads);
-        let results = run_all(indices.chunks(chunk).map(|part| {
-            move || {
-                let mut buffer = Buffer::new(self.time.len());
-                part.iter()
-                    .map(|&k| {
-                        let fit = self.fit(frequencies.get(k), residual, wide, &mut buffer);
-                        self.normalized(fit, normalization)
-                    })
-                    .collect::<Vec<_>>()
-            }
-        }));
-        for (&k, p) in indices.iter().zip(results.into_iter().flatten()) {
-            power[k] = p;
-        }
+    }));
+    for (&k, f) in indices.iter().zip(results.into_iter().flatten()) {
+        fits[k] = f;
     }
 }
 
 /// The transforms' sums at each mode, and the strengths' sizes.
-struct Sums {
+pub(crate) struct Sums {
     w: Vec<Complex>,
     wy: Vec<Complex>,
     w2: Vec<Complex>,
