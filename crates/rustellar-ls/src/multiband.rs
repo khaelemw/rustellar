@@ -7,6 +7,7 @@ use std::num::NonZeroUsize;
 
 use rustellar_core::LightCurve;
 
+use crate::conditioned;
 use crate::model::covariance;
 use crate::parallel::{run_all, threads_for};
 use crate::peaks::{Refine, refined, slope_from};
@@ -83,7 +84,7 @@ pub enum BandModel {
 /// ```
 #[derive(Debug, Clone)]
 pub struct Multiband {
-    bands: Vec<LombScargle>,
+    pub(crate) bands: Vec<LombScargle>,
     model: BandModel,
     mean: Mean,
     centre: f64,
@@ -281,7 +282,7 @@ impl Multiband {
     }
 
     /// A buffer for each band.
-    fn buffers(&self) -> Vec<Buffer> {
+    pub(crate) fn buffers(&self) -> Vec<Buffer> {
         self.bands
             .iter()
             .map(|b| Buffer::new(b.time.len()))
@@ -294,7 +295,7 @@ impl Multiband {
 
     /// The fit of all the bands at `f`: the reduction in chi-squared and,
     /// if `residual`, the chi-squared left (else 0), in scaled weights.
-    fn fit(&self, f: f64, residual: bool, wide: bool, buffers: &mut [Buffer]) -> Fit {
+    pub(crate) fn fit(&self, f: f64, residual: bool, wide: bool, buffers: &mut [Buffer]) -> Fit {
         match self.model {
             BandModel::Independent => {
                 let (mut reduction, mut chi2) = (Sum::default(), Sum::default());
@@ -332,13 +333,22 @@ impl Multiband {
     #[inline(always)]
     fn shared(&self, f: f64, residual: bool, buffers: &mut [Buffer]) -> Fit {
         let mut total = [Sum::default(); 5];
+        let (mut oc, mut os) = (Sum::default(), Sum::default());
         for (band, buffer) in self.bands.iter().zip(buffers.iter_mut()) {
-            band.centred(f, buffer);
+            let (w, c_mean, s_mean) = band.centred(f, buffer);
             for (t, s) in total.iter_mut().zip(band.sums(buffer)) {
                 t.add(s);
             }
+            if self.mean == Mean::Floating {
+                oc.add(w * c_mean * c_mean);
+                os.add(w * s_mean * s_mean);
+            }
         }
         let [cc, cs, ss, yc, ys] = total.map(Sum::value);
+        if conditioned::ill(cc, cs, ss, oc.value(), os.value()) {
+            let bands: Vec<&LombScargle> = self.bands.iter().collect();
+            return conditioned::fit(&bands, f, residual);
+        }
         #[expect(clippy::cast_precision_loss, reason = "a point count")]
         let (beta, gamma) = solve(cc, cs, ss, yc, ys, self.points as f64);
         let reduction = (beta * yc + gamma * ys).max(0.0);
@@ -364,7 +374,7 @@ impl Multiband {
     }
 
     /// The derivative of the reduction in chi-squared at `f`, over `2 pi`.
-    fn slope(&self, f: f64, buffers: &mut [Buffer]) -> f64 {
+    pub(crate) fn slope(&self, f: f64, buffers: &mut [Buffer]) -> f64 {
         match self.model {
             BandModel::Independent => self
                 .bands
