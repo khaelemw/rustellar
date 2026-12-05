@@ -22,6 +22,14 @@ rustellar-core = "0.1"
   to a `TimeDelta`, an epoch plus or minus a `TimeDelta` is an epoch, and
   `TimeDelta`s add, subtract, negate, scale by a number and divide into a
   ratio.
+- `Epoch::tcb_to_tdb`, `TimeDelta::tcb_to_tdb` and
+  `LightCurve::tcb_to_tdb`, and the reverse: convert times and periods
+  between barycentric coordinate time (TCB, which some surveys publish)
+  and barycentric dynamical time (TDB, which most use), following IAU 2006
+  Resolution B3. Their days differ by `L_B` = 1.55e-8, so TDB runs 22.6
+  seconds behind TCB at present and a period differs by 13 milliseconds
+  in 10 days. You give the Julian date of your times' zero (0, or
+  2400000.5 for MJD, and so on), so nothing is tied to a survey.
 - `LightCurve`: matching time, flux and flux-error arrays, checked once
   when built. Times must be finite and strictly increasing, fluxes finite,
   and errors finite and above zero. Once a light curve exists it is valid,
@@ -48,6 +56,14 @@ rounds the cube root differently. Where transitleastsquares quietly
 changes a setting (clamping the star's radius or mass, or falling back to
 a Sun-like star when the grid would have fewer than 100 periods), this
 crate returns the grid it was asked for, or an error.
+
+Every TCB to TDB conversion and its inverse is the exact value rounded
+once: 2,400 times, from four zero points and dates from 1968 to 2050,
+against the IAU formula at 40 digits (mpmath). astropy 7.2 (ERFA's
+`tcbtdb` and `tdbtcb` on two-part Julian dates) matches on every one.
+The difference itself is formed to about 1e-17 days. Every rounding
+before the last one falls on a quantity multiplied by `L_B`, so only the
+final addition to the time rounds.
 
 ## Quick start
 
