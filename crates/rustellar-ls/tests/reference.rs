@@ -100,10 +100,10 @@ fn allowed(row: &Row, normalization: Normalization, want: f64, peak: f64) -> f64
     }
 }
 
-/// Terms degenerate to f64 rounding: the exact fit depends on digits no
-/// `f64` computation of the terms holds.
+/// Terms that depend on each other to below the kernels' accuracy (about
+/// 4e-18): the exact fit there turns on digits no double-double holds.
 fn degenerate(row: &Row) -> bool {
-    row.independence < 1e-12
+    row.independence < 1e-16
 }
 
 #[test]
@@ -162,9 +162,10 @@ fn exact_against_forty_digits_and_astropy() {
             }
         }
     }
-    // Only five points at 2.5 cycles per day, where the cosine is 1 less
-    // the sine to rounding.
-    assert_eq!(skipped, 1);
+    // None: even the few case at 2.5 cycles per day, whose terms are
+    // independent only to about 1e-15, is fitted in double-double and
+    // within ten roundings of the 40-digit power.
+    assert_eq!(skipped, 0);
 }
 
 #[test]

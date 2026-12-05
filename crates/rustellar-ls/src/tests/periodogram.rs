@@ -44,3 +44,35 @@ fn vectors_change_no_bit() {
         }
     }
 }
+
+#[test]
+fn set_up_keeps_what_each_time_loses_to_the_centre() {
+    // 0.9 less the centre 2.15 rounds to -1.25: 1.1102230246251565e-16
+    // is lost (exact rational arithmetic on the two f64s).
+    let lc = LightCurve::from_days(
+        vec![0.2, 0.9, 1.4, 3.0, 4.1],
+        vec![1.0, 2.0, 1.5, 1.0, 0.5],
+        vec![0.1; 5],
+    )
+    .unwrap();
+    let ls = LombScargle::new(&lc, Mean::Floating).unwrap();
+    assert_eq!(ls.centre(), 2.15);
+    assert_eq!(ls.time[1], -1.25);
+    assert_eq!(ls.time_lo[1], 1.110_223_024_625_156_5e-16);
+    // A time the subtraction keeps exactly loses nothing.
+    assert_eq!(ls.time_lo[3], 0.0);
+}
+
+#[test]
+fn normalize_each_way() {
+    use crate::Normalization;
+    use crate::periodogram::{Fit, normalize};
+    let fit = Fit {
+        reduction: 3.0,
+        chi2: 1.0,
+    };
+    assert_eq!(normalize(fit, Normalization::Standard, 4.0, 2.0), 0.75);
+    assert_eq!(normalize(fit, Normalization::Model, 4.0, 2.0), 3.0);
+    assert_eq!(normalize(fit, Normalization::Log, 4.0, 2.0), 4.0_f64.ln());
+    assert_eq!(normalize(fit, Normalization::Psd, 4.0, 2.0), 3.0);
+}

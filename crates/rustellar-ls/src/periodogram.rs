@@ -5,8 +5,9 @@ use std::num::NonZeroUsize;
 
 use rustellar_core::LightCurve;
 
+use crate::conditioned;
 use crate::parallel::{run_all, threads_for};
-use crate::sums::{Sum, phase, split};
+use crate::sums::{Sum, phase, split, two_sum};
 use crate::{Frequencies, LsError};
 
 /// The fewest point-frequencies worth a thread of their own: about
@@ -93,6 +94,10 @@ pub struct LombScargle {
     pub(crate) time: Vec<f64>,
     /// Each time's halves, for exact products.
     pub(crate) halves: Vec<(f64, f64)>,
+    /// What `time` lost to rounding: the time less the centre is exactly
+    /// `time + time_lo`. Only the fits whose terms nearly depend on each
+    /// other need it.
+    pub(crate) time_lo: Vec<f64>,
     /// The middle of the span, in days.
     pub(crate) centre: f64,
     /// The flux the sinusoid is fitted to: less its weighted mean unless
@@ -166,10 +171,14 @@ impl LombScargle {
             chi2_ref.add(wi * y * y);
         }
         let chi2_ref = chi2_ref.value();
-        let time: Vec<f64> = time.iter().map(|t| t.as_days() - centre).collect();
+        // Each time less the centre, and the rounding of that difference
+        // exactly (a time near the centre loses its last digits to it).
+        let (time, time_lo): (Vec<f64>, Vec<f64>) =
+            time.iter().map(|t| two_sum(t.as_days(), -centre)).unzip();
         Self {
             halves: time.iter().map(|&t| split(t)).collect(),
             time,
+            time_lo,
             centre,
             flux,
             weight,
@@ -268,8 +277,16 @@ impl LombScargle {
     /// [`fit`](Self::fit) for any processor.
     #[inline(always)]
     fn fit_any(&self, f: f64, residual: bool, buffer: &mut Buffer) -> Fit {
-        self.centred(f, buffer);
+        let (w, c_mean, s_mean) = self.centred(f, buffer);
         let [cc, cs, ss, yc, ys] = self.sums(buffer);
+        let (oc, os) = if self.mean == Mean::Floating {
+            (w * c_mean * c_mean, w * s_mean * s_mean)
+        } else {
+            (0.0, 0.0)
+        };
+        if conditioned::ill(cc, cs, ss, oc, os) {
+            return conditioned::fit(std::slice::from_ref(&self), f, residual);
+        }
         #[expect(clippy::cast_precision_loss, reason = "a point count")]
         let (beta, gamma) = solve(cc, cs, ss, yc, ys, self.time.len() as f64);
         let reduction = (beta * yc + gamma * ys).max(0.0);
