@@ -1,4 +1,7 @@
-use crate::fap::gamma_ratio;
+use rustellar_core::LightCurve;
+
+use crate::fap::{gamma_ratio, variance};
+use crate::{BandModel, Mean, Multiband};
 
 #[test]
 #[expect(
@@ -24,4 +27,34 @@ fn gamma_ratio_to_a_few_roundings() {
             "{x}: {got} {want}"
         );
     }
+}
+
+#[test]
+fn variance_of_every_bands_times_about_their_common_mean() {
+    // Weights 1 and 4 (errors 1 and 0.5): band 0 at 0, 1, 2 with weight
+    // 1; band 1 at 10 and 12 with weight 4. Weighted mean (3 + 88) / 11,
+    // and the variance about it.
+    let bands = [
+        LightCurve::from_days(vec![0.0, 1.0, 2.0], vec![1.0, 2.0, 0.5], vec![1.0; 3]).unwrap(),
+        LightCurve::from_days(vec![10.0, 12.0], vec![3.0, 1.0], vec![0.5; 2]).unwrap(),
+    ];
+    let mb = Multiband::new(&bands, Mean::Floating, BandModel::Shared).unwrap();
+    let refs: Vec<_> = mb.bands.iter().collect();
+    let (times, weights) = ([0.0, 1.0, 2.0, 10.0, 12.0], [1.0, 1.0, 1.0, 4.0, 4.0]);
+    let mean = 91.0 / 11.0;
+    let want: f64 = times
+        .iter()
+        .zip(weights)
+        .map(|(t, w)| w * (t - mean) * (t - mean))
+        .sum::<f64>()
+        / 11.0;
+    let got = variance(&refs);
+    assert!(
+        (got - want).abs() <= 4.0 * f64::EPSILON * want,
+        "{got} {want}"
+    );
+    // One band alone: 0, 1 and 2 equally weighted (measured from the
+    // centre of both bands, so to roundings of the span).
+    let one = variance(&refs[..1]);
+    assert!((one - 2.0 / 3.0).abs() <= 64.0 * f64::EPSILON, "{one}");
 }
