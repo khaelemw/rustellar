@@ -1,4 +1,5 @@
-//! `rustellar-vet`'s steps, one thread: a 3.7-day planet (k 0.05, b 0.5,
+//! `rustellar-vet`'s steps, one thread (but `sampling_aliases`'s window
+//! scan, on all cores): a 3.7-day planet (k 0.05, b 0.5,
 //! a/R* 15) in a 27-day sector at 2 minutes (19,440 points) and in four
 //! years at 30 minutes (70,128 points), with uniform noise of 1e-3 from a
 //! fixed sequence, as the crate's own benches. No Python package runs the
@@ -11,19 +12,21 @@ use std::time::Instant;
 
 use rustellar_model::{ScaledSemiMajorAxis, TransitParams};
 use rustellar_vet::{
-    Candidate, Epoch, ImpactParameter, LightCurve, LimbDarkening, RadiusRatio, Shape, TimeDelta,
-    aliases, evidence, fit_depth, refine, refine_with_threads, secondary, signal_to_noise,
+    Candidate, Epoch, ImpactParameter, LightCurve, LimbDarkening, RadiusRatio, SamplingOptions,
+    Shape, TimeDelta, aliases, evidence, fit_depth, refine, refine_with_threads, sampling_aliases,
+    secondary, signal_to_noise,
 };
 
 use super::{best, short};
 
 /// The steps timed, in the README's order.
-pub const STEPS: [&str; 6] = [
+pub const STEPS: [&str; 7] = [
     "fit_depth",
     "refine",
     "evidence",
     "signal_to_noise",
     "aliases",
+    "sampling_aliases",
     "secondary",
 ];
 
@@ -92,6 +95,12 @@ fn once(step: &str, lc: &LightCurve, c: &Candidate, shape: Shape) {
         "evidence" => drop(black_box(evidence(lc, c, shape))),
         "signal_to_noise" => drop(black_box(signal_to_noise(lc, c, shape))),
         "aliases" => drop(black_box(aliases(lc, c, shape))),
+        "sampling_aliases" => drop(black_box(sampling_aliases(
+            lc,
+            c,
+            shape,
+            SamplingOptions::default(),
+        ))),
         _ => drop(black_box(secondary(lc, c))),
     }
 }

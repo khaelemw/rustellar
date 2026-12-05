@@ -40,6 +40,11 @@
 //!   ([`Multiple`]).
 //! - [`ellipsoidal`]: sinusoids once and twice an orbit out of the
 //!   eclipses, the signs of a close binary ([`Ellipsoidal`]).
+//! - [`sampling_aliases`]: the candidate at each period the sampling could
+//!   confuse it with, `1 / |1 / P + k f_s|` for the strongest peaks `f_s`
+//!   of the light curve's own [`spectral_window`] ([`window_peaks`]), each
+//!   searched in phase and refined, with its fit, evidence and chi-squared
+//!   against the candidate's ([`SamplingAliases`], printed as a table).
 //! - [`search_period`]: the period searched in a narrow window around a
 //!   candidate or one of its aliases ([`PeriodSearch`]).
 //! - [`flag_periods`] and [`flag_times`]: the candidate's period matched to
@@ -75,6 +80,7 @@ mod multiples;
 mod noise;
 mod period;
 mod refine;
+mod sampling;
 mod secondary;
 mod shape;
 mod sum;
@@ -93,6 +99,10 @@ pub use multiples::{Multiple, multiples};
 pub use noise::{Noise, SignalToNoise, TransitSnr, signal_to_noise};
 pub use period::{PeriodSearch, search_period};
 pub use refine::{Refined, refine, refine_with_threads};
+pub use sampling::{
+    SamplingAlias, SamplingAliasRow, SamplingAliases, SamplingOptions, WindowPeak,
+    sampling_aliases, spectral_window, window_peaks,
+};
 pub use secondary::{Dip, Secondary, secondary};
 pub use shape::Shape;
 

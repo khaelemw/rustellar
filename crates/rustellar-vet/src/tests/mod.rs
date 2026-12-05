@@ -3,5 +3,6 @@ mod evidence;
 mod fit;
 mod grouped;
 mod noise;
+mod sampling;
 mod shape;
 mod sum;

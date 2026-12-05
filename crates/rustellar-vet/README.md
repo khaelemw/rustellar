@@ -78,6 +78,13 @@ duration.
   two periods predicts. It prints as a table. With a planet injected at
   each of those ratios, the true period is the best row every time, by a
   chi-squared margin of more than 50.
+- `sampling_aliases`: finds the frequencies the observations themselves
+  repeat at (the strongest peaks of the light curve's own spectral
+  window) and refits the candidate at each period `1 / |1 / P ± k f_s|`
+  the sampling could confuse it with. Each alias's mid-transit time is
+  searched over the whole phase and refined, as the candidate's is. Each
+  row has its fit, evidence, signal-to-noise and chi-squared relative to
+  the candidate, and it prints as a table.
 - `secondary`: slides a box the length of the transit across every phase
   at least one duration away from the transit, leaving the transit's
   points out. It reports the dip at half the period with an upper limit,
@@ -149,6 +156,42 @@ for any method to settle, and the table gets 3 of them right. With one
 depth and one baseline, the lowest chi-squared is also the highest
 signal-to-noise, so choosing by either picks the same row.
 
+## Sampling aliases
+
+A survey that observes on a regular pattern (nights, a scanning law, an
+orbit) sees a period `P` also at `1 / |1 / P ± k f_s|`, where `f_s` is a
+frequency its observations repeat at. A search can report either period,
+and on sparse data it often does: for known transiting planets, a sparse
+survey's periods agree with the known ones far less often than a dense
+survey's.
+
+`sampling_aliases` finds the `f_s` from the times alone, so nothing is
+tied to an instrument. It scans the spectral window `|sum e^(2 pi i f
+t)|^2 / n^2` on a grid of a fifth of `1 / T`, up to the frequency at
+which an alias's period would reach the transit's duration. It refines
+each of the strongest peaks to the zero of the window's exact derivative.
+Then it fits the candidate at every alias period with the same freedom
+(a full-phase box search, then `refine`).
+
+Compared with the window at 40 digits (mpmath) on four sampling patterns
+(three points a night, two hours a night at BJD-sized times, sparse pairs
+on a 6-hour pattern over 2,000 days, and even sampling), the window is
+within 2e-16. The peaks' frequencies are within 2e-16 relative, and their
+powers within 2e-16.
+
+On a 2.7-day planet seen two hours a night for 70 nights, a candidate at
+the one-day alias (1.588 days) gets a table whose best row is 2.7001 days,
+126 lower in chi-squared. The same holds for a 3.3-day planet in 800
+sparse points on a 6-hour pattern, where the search found the alias at
+4 - 1 / 3.3 per day.
+
+An alias's period is as exact as its window peak. The pattern within
+each repeat (the hours of a night, say) can tilt the peak a small
+fraction of `1 / T` away from the repeat itself. On the nightly example
+that is 2e-5 per day, so the period is 1.4e-4 days off, within what three
+observed transits can pin down. `search_period` on the best row then
+works at the light curve's own precision.
+
 ## Against LEO-Vetter and exovetter
 
 This crate, LEO-Vetter 1.2.0 and exovetter 0.0.16 were run on the same
@@ -202,7 +245,14 @@ and with a box. `cargo validate speed vet` reruns this table, and
 | `evidence` | 0.55 | 0.52 | 3.1 | 3.0 |
 | `signal_to_noise` | 0.87 | 0.85 | 6.1 | 5.9 |
 | `aliases` (seven ratios) | 15 | 13 | 85 | 81 |
+| `sampling_aliases` | 160 | 5.8 | 1,300 | 630 |
 | `secondary` | 0.75 | | 4.9 | |
+
+`sampling_aliases` refines the candidate as each alias is, and scans the
+window on all cores. On four years of 30-minute data, that scan covers
+100,000 frequencies against 70,128 times and takes 0.6 s on 16 threads.
+Neither light curve here has a window peak above 0.1, so there are no
+alias rows to fit.
 
 The limb-darkened `refine` scores each of its 5,043 trials using only the
 points inside that trial's transit, so its time doesn't grow with the
