@@ -208,12 +208,14 @@ fn the_ls_table() {
     assert_eq!(lc.len(), 1000);
     let days: Vec<f64> = lc.time().iter().map(|t| t.as_days()).collect();
     assert!(days.windows(2).all(|w| w[0] < w[1]) && days[999] < 30.0);
-    let timings = ls::run(TWO, &[(100, 50)], &[(100, 64)], &[(20, 30)]);
-    assert_eq!(timings.len(), 8);
+    let timings = ls::run(TWO, &[(100, 50)], &[(100, 64)], &[(20, 30)], &[(20, 40)]);
+    assert_eq!(timings.len(), 12);
     assert_eq!(timings[0].0, "exact 100 x 50 1");
     assert_eq!(timings[3].0, "fast 100 x 64 1e-12");
     assert_eq!(timings[4].0, "multiband shared 20 x 30 1");
     assert_eq!(timings[7].0, "multiband independent 20 x 30 2");
+    assert_eq!(timings[8].0, "multiband fast shared 20 x 40 1e-6");
+    assert_eq!(timings[11].0, "multiband fast independent 20 x 40 1e-12");
     let bands = ls::bands(20);
     assert_eq!(bands.len(), 3);
     assert_eq!(
@@ -246,6 +248,16 @@ fn the_ls_table() {
     );
     assert!(
         out.contains("| 3 x 100 x 10,000 | independent | - | - | - |"),
+        "{out}"
+    );
+    let refs = table(&["multiband fast 1000 x 100000,astropy 7.2.0,0.215"]);
+    let out = ls::report(&timings, &refs, TWO);
+    assert!(
+        out.contains("| 3 x 1,000 x 100,000 | shared | - | - | 0.21 s |"),
+        "{out}"
+    );
+    assert!(
+        out.contains("| 3 x 100,000 x 1,000,000 | independent | - | - | - |"),
         "{out}"
     );
 }
