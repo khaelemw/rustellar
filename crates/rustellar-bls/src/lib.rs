@@ -34,6 +34,7 @@ mod box_fit;
 mod cuda;
 mod error;
 mod exact;
+mod fap;
 mod grid;
 mod parallel;
 mod refine;
@@ -51,6 +52,7 @@ pub use autoperiod::AutoPeriod;
 pub use box_fit::{BoxFit, TransitBox};
 pub use error::BlsError;
 pub use exact::BestBox;
+pub use fap::{FalseAlarm, FalseAlarmOptions, Gev};
 pub use grid::Durations;
 pub use search::{Bls, BlsResult, LongestScale, Method, Objective, Peak, SearchOptions};
 

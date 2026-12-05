@@ -125,6 +125,31 @@ alarms: with a few points in a box, a chance alignment of noise often beats
 a real transit, so judge a sparse detection by its false-alarm probability,
 not its power alone.
 
+## False-alarm probability
+
+`Bls::false_alarm` shuffles the fluxes and their errors over the times,
+searches each shuffle the same way, and counts how often the highest power
+reaches yours (Jenkins, Caldwell & Borucki 2002): `(exceed + 1) / (trials +
+1)`, valid at any level on white noise, the same for a seed on any number
+of threads. Where the shuffles' highest powers vary continuously, a
+generalised extreme-value distribution is fitted to them (Süveges 2014) for
+probabilities below `1 / trials`; its fit is at least as likely as scipy's
+`genextreme.fit` on the test samples, and its tail matches 50-digit
+arithmetic to 1e-13.
+
+On sparse curves the shuffles' highest powers often repeat: with about 70
+points and tens of thousands of periods, almost any three points line up at
+some period, so many shuffles reach the same best box. No extreme-value
+distribution fits that (`gev` is `None`), and the permutation count is the
+answer: a transit only as strong as the best chance alignment cannot be
+told from noise on that sampling. On 100 transits injected into such curves
+(signal to noise 8 to 14) and 100 of noise, with 50 shuffles each:
+
+| Permutation probability | Right period | Wrong period | Noise |
+|---|--:|--:|--:|
+| 0.1 or less | 37 | 2 | 12 |
+| 1/51 (no shuffle reached it) | 26 | 0 | 1 |
+
 ## Accuracy
 
 **Injection and recovery.** 4,000 box-shaped transits in two independent
@@ -270,7 +295,9 @@ the GPU. Seconds per light curve:
 - Kovacs, G., Zucker, S. & Mazeh, T. 2002, A&A, 391, 369
 - Mandel, K. & Agol, E. 2002, ApJ, 580, L171
 - Ofir, A. 2014, A&A, 561, A138
+- Jenkins, J. M., Caldwell, D. A. & Borucki, W. J. 2002, ApJ, 564, 495
 - Panahi, A. & Zucker, S. 2021, PASP, 133 (arXiv:2103.06193)
+- Süveges, M. 2014, MNRAS, 440, 2099 (arXiv:1212.0645)
 
 ## License
 
