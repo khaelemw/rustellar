@@ -3,6 +3,9 @@
 //! - [`Epoch`]: a point in time, in days on the data's own time scale
 //!   (BJD_TDB, or an offset form such as BTJD or BKJD).
 //! - [`TimeDelta`]: a length of time, such as a period or a duration.
+//! - [`Epoch::tcb_to_tdb`], [`TimeDelta::tcb_to_tdb`] and
+//!   [`LightCurve::tcb_to_tdb`] (and back): times and periods from TCB to
+//!   TDB (IAU 2006 Resolution B3), exactly.
 //! - [`LightCurve`]: matching time, flux and flux-error arrays, checked once
 //!   when built, which can be [folded](LightCurve::fold) on a period.
 //! - [`Periods`] and [`OfirPeriod`]: the trial periods of a transit search,
@@ -40,7 +43,7 @@ pub use device::Device;
 pub use error::{GridError, LightCurveError, TimeError};
 pub use grid::{OfirPeriod, Periods};
 pub use lightcurve::{FoldedLightCurve, LightCurve};
-pub use time::{Epoch, TimeDelta};
+pub use time::{Epoch, L_B, TimeDelta};
 
 // The README's example, compiled and run as a doctest.
 #[cfg(doctest)]
