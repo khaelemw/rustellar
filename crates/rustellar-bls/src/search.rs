@@ -667,6 +667,17 @@ impl Bls {
         })
     }
 
+    /// The same times with other weights and centred fluxes.
+    pub(crate) fn with_weighted(&self, weighted: Weighted) -> Self {
+        Self {
+            first: self.first,
+            times: self.times.clone(),
+            weighted,
+            #[cfg(feature = "cuda")]
+            gpus: GpuCache::default(),
+        }
+    }
+
     /// GPU `index`, set up at the first call, or `None` where it cannot be.
     #[cfg(feature = "cuda")]
     fn gpu(&self, index: usize) -> Option<Arc<Gpu>> {
