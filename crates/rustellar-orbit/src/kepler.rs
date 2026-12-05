@@ -66,6 +66,8 @@ pub struct Anomalies {
     cos_eccentric: f64,
     sin_true: f64,
     cos_true: f64,
+    /// `1 - cos E`, without cancellation near `E = 0`.
+    one_less_cos: f64,
 }
 
 impl Anomalies {
@@ -104,6 +106,11 @@ impl Anomalies {
     pub fn true_anomaly(self) -> f64 {
         self.sin_true.atan2(self.cos_true)
     }
+
+    /// `1 - cos E`, without cancellation near `E = 0`.
+    pub(crate) const fn one_less_cos(self) -> f64 {
+        self.one_less_cos
+    }
 }
 
 impl Kepler {
@@ -128,6 +135,21 @@ impl Kepler {
     #[must_use]
     pub const fn eccentricity(&self) -> f64 {
         self.e
+    }
+
+    /// `1 - e`.
+    pub(crate) const fn one_less(&self) -> f64 {
+        self.one_less
+    }
+
+    /// `sqrt(1 - e^2)`.
+    pub(crate) const fn root(&self) -> f64 {
+        self.root
+    }
+
+    /// `1 - e cos E` from `1 - cos E`, without cancellation.
+    pub(crate) fn distance(&self, one_less_cos: f64) -> f64 {
+        self.e.mul_add(one_less_cos, self.one_less)
     }
 
     /// The eccentric anomaly at mean anomaly `m` (radians), in
@@ -155,7 +177,7 @@ impl Kepler {
         let negative = r.is_sign_negative();
         let (big_e, s, c, one_less_cos) = self.solve(r.abs(), table);
         // 1 - e cos E and cos E - e, each without cancellation.
-        let inv = 1.0 / self.e.mul_add(one_less_cos, self.one_less);
+        let inv = 1.0 / self.distance(one_less_cos);
         let sin_true = self.root * s * inv;
         let cos_true = (self.one_less - one_less_cos) * inv;
         let sign = if negative { -1.0 } else { 1.0 };
@@ -165,6 +187,7 @@ impl Kepler {
             cos_eccentric: c,
             sin_true: sign * sin_true,
             cos_true,
+            one_less_cos,
         }
     }
 

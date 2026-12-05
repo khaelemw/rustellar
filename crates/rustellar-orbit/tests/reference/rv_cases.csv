@@ -1,0 +1,8 @@
+case,orbits,datasets,jitter,trend_reference
+single,1,1,0,
+eccentric,1,2,0,
+near_circular,1,1,0,
+high_e,1,1,0,
+two_planets_trend,2,3,0,200.0
+jitter,1,2,1,
+sparse_jitter,1,1,1,

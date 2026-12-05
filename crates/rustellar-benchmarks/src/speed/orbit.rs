@@ -2,12 +2,17 @@
 //! for n mean anomalies evenly over `[-pi, pi)` at one eccentricity, one
 //! thread, from the mean anomalies to every anomaly (theirs: the true
 //! anomaly's sine and cosine, or the true anomaly).
+//!
+//! Then the radial-velocity fits of rustellar-orbit's reference test,
+//! against scipy fitting exoplanet-core's model from the same guesses.
 
 use std::f64::consts::PI;
 use std::fmt::Write;
 use std::num::NonZeroUsize;
 
-use rustellar_orbit::Kepler;
+use std::time::Instant;
+
+use rustellar_orbit::{Kepler, Orbit, RvData, RvFit};
 
 use super::{Reference, best, package, seconds};
 
@@ -79,6 +84,111 @@ pub fn report(timings: &[Timing], references: &[Reference]) -> String {
             ns(Some(*s), n),
             ns(seconds(references, "exoplanet-core", case), n),
             ns(seconds(references, "PyTransit", case), n),
+        )
+        .expect("a string");
+    }
+    out
+}
+
+const RV_CASES: &str = include_str!("../../../rustellar-orbit/tests/reference/rv_cases.csv");
+const RV_POINTS: &str = include_str!("../../../rustellar-orbit/tests/reference/rv_points.csv");
+const RV_GUESS: &str = include_str!("../../../rustellar-orbit/tests/reference/rv_guess.csv");
+
+/// The references' radial-velocity fits' times, as the script that ran
+/// them recorded them.
+#[must_use]
+pub fn rv_reference() -> &'static str {
+    include_str!("../../data/speed_orbit_rv.csv")
+}
+
+/// One radial-velocity case of rustellar-orbit's reference test: its name
+/// and fit.
+pub struct RvCase {
+    /// The case's name.
+    pub name: String,
+    /// The fit, set up from the starting guesses.
+    pub fit: RvFit,
+}
+
+/// The radial-velocity reference test's cases.
+///
+/// # Panics
+///
+/// If the reference files are malformed.
+#[must_use]
+pub fn rv_cases() -> Vec<RvCase> {
+    let rows = |csv: &'static str| {
+        csv.lines()
+            .skip(1)
+            .map(|l| l.split(',').collect::<Vec<_>>())
+    };
+    let num = |s: &str| -> f64 { s.parse().expect("a number") };
+    rows(RV_CASES)
+        .map(|c| {
+            let datasets: usize = c[2].parse().expect("a count");
+            let data = (0..datasets)
+                .map(|j| {
+                    let points: Vec<Vec<&str>> = rows(RV_POINTS)
+                        .filter(|r| r[0] == c[0] && r[1].parse::<usize>().expect("an index") == j)
+                        .collect();
+                    let col = |i: usize| points.iter().map(|r| num(r[i])).collect::<Vec<f64>>();
+                    RvData::new(col(2), col(3), col(4)).expect("valid")
+                })
+                .collect();
+            let guess = rows(RV_GUESS)
+                .filter(|r| r[0] == c[0])
+                .map(|r| {
+                    Orbit::new(num(r[2]), num(r[3]), num(r[4]), num(r[5]), num(r[6]))
+                        .expect("valid")
+                })
+                .collect();
+            let mut fit = RvFit::new(data, guess).expect("data");
+            if c[3] == "1" {
+                fit = fit.with_jitter();
+            }
+            if !c[4].is_empty() {
+                fit = fit.with_trend(num(c[4]));
+            }
+            RvCase {
+                name: format!("rv {}", c[0]),
+                fit,
+            }
+        })
+        .collect()
+}
+
+/// Every radial-velocity case timed, as the reference script times scipy's.
+#[must_use]
+pub fn run_rv(cases: &[RvCase], repeats: usize, budget: f64) -> Vec<Timing> {
+    cases
+        .iter()
+        .map(|case| {
+            let fit = || case.fit.run().expect("a fit");
+            let start = Instant::now();
+            let _ = fit();
+            let once = start.elapsed().as_secs_f64().max(1e-6);
+            #[expect(clippy::cast_possible_truncation, reason = "a small count")]
+            #[expect(clippy::cast_sign_loss, reason = "positive")]
+            let number = ((budget / once) as u32).max(1);
+            (case.name.clone(), best(repeats, number, fit))
+        })
+        .collect()
+}
+
+/// The README's radial-velocity table: each case's fit by this crate and
+/// by scipy on exoplanet-core's model.
+#[must_use]
+pub fn rv_report(timings: &[Timing], references: &[Reference]) -> String {
+    let scipy = package(references, "scipy");
+    let mut out = format!("| Case | rustellar-orbit | {scipy} |\n|---|--:|--:|\n");
+    let ms = |s: Option<f64>| s.map_or_else(|| "-".to_owned(), |s| format!("{:.2} ms", s * 1e3));
+    for (case, s) in timings {
+        writeln!(
+            out,
+            "| {} | {} | {} |",
+            case.trim_start_matches("rv ").replace('_', " "),
+            ms(Some(*s)),
+            ms(seconds(references, "scipy", case)),
         )
         .expect("a string");
     }

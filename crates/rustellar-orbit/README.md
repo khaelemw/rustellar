@@ -1,8 +1,9 @@
 # rustellar-orbit
 
-Keplerian orbits in pure Rust, starting with Kepler's equation solved to
-full double precision: the base of radial-velocity and astrometric orbit
-models.
+Keplerian orbits in pure Rust: Kepler's equation solved to full double
+precision, radial-velocity orbits without the textbook formula's
+cancellation, and least-squares fits of orbits to radial velocities from
+several instruments.
 
 Part of [rustellar](https://github.com/khaelemw/rustellar). Use it on its own, or through the
 `rustellar` crate with the `orbit` feature.
@@ -47,6 +48,28 @@ and faster than the common solvers.
   inverse of Kepler's equation about 65 points, as Brandt et al. 2021
   tabulate it) and need only a Halley step, which halves the time.
 
+- `Orbit`: one Keplerian orbit (`P`, `K`, `e`, the star's `w`, and the
+  time of conjunction, or of periastron) and the star's radial velocity,
+  formed as `K sqrt(1 - e^2) / (1 - e cos E) (sqrt(1 - e^2) cos E cos w -
+  sin E sin w)` so nothing cancels near apoastron as `e -> 1`, with times
+  reduced by whole periods by a fused multiply-add.
+- `RvFit`: orbits fitted to radial velocities from one or more datasets
+  (`RvData`), each with its own offset and optionally its jitter, and an
+  optional linear trend; any parameter can be held, and an orbit held
+  circular. The orbits are fitted in `P`, `K`, `e cos w`, `e sin w` and the
+  time of conjunction, smooth at every eccentricity including 0.
+  - Variable projection (Golub & Pereyra 1973, with Kaufman's 1975
+    Jacobian): each `K`, the offsets and the trend are solved for at every
+    step of the nonlinear parameters, which widens the basin of convergence
+    a long way; then Levenberg-Marquardt on every parameter at once, with
+    analytic derivatives and QR (no normal equations), to the rounding
+    floor.
+  - Jitter by maximum likelihood, by turns with the rest (orthogonal to
+    them in the Fisher information).
+  - `RvResult`: the fit, the covariance `(J^T J)^-1` and each jitter's
+    Fisher error; the errors of `e`, `w` and the time of periastron
+    propagated from them; the log-likelihood and the residuals.
+
 ```rust
 use rustellar_orbit::Kepler;
 
@@ -79,6 +102,48 @@ own size wherever `M` is within `[-pi, pi]`. (After reducing a larger
 there is known only to a part in 1e16 of pi.) Solving many at once from
 the table is as accurate.
 
+### Radial velocities
+
+Against the exact velocity (mpmath, 40 digits; `tests/rv.rs`) at 1,980
+times round orbits with `e` from 0 to `1 - 1e-9`, including next to
+apoastron, each error over the velocity's own sensitivity to rounding its
+inputs (`K (1 + e)` plus `dv/dM` times the mean anomaly), in units of the
+float epsilon. exoplanet-core 0.4.0's velocity is its Kepler solver with
+the usual `K (cos(f + w) + e cos w)` and radvel's conversion from the time
+of conjunction:
+
+| e | this crate | exoplanet-core |
+|--:|--:|--:|
+| 0 | 0.37 | 3.6e8 |
+| 0.5 | 0.24 | 2.6e8 |
+| 0.9 | 0.08 | 1.4e8 |
+| 0.999 | 0.02 | 1.8e7 |
+| 1 - 1e-9 | 0.00 | 1.8e4 |
+
+### Radial-velocity fits
+
+Seven synthetic cases (`tests/rv.rs`): one orbit and two, `e` from 0.02
+to 0.85, one to three datasets, a trend, and jitter (one with 14
+velocities). Each is fitted from the same starting guesses by this crate
+and by scipy 1.17.1 (`least_squares`, method `lm`, tolerances 1e-12, then
+`minimize` for jitter) on exoplanet-core's model, and compared with its
+exact best fit (Levenberg-Marquardt at 40 digits in mpmath). The worst
+parameter's distance from it, in its standard errors:
+
+| Case | this crate | scipy |
+|---|--:|--:|
+| single | 6.9e-9 | 7.2e-7 |
+| eccentric (e = 0.7, two datasets) | 2.1e-8 | 5.3e-5 |
+| near circular (e = 0.02) | 2.4e-10 | 6.8e-7 |
+| high e (0.85) | 2.1e-8 | 3.0e-5 |
+| two orbits and a trend, three datasets | 9.9e-9 | 9.2e-6 |
+| jitter, two datasets | 6.5e-10 | 3.1e-6 |
+| sparse, jitter (14 velocities) | 1.6e-8 | 1.6e-5 |
+
+The standard errors are within 1.2e-7 of the exact covariance's. The
+log-likelihoods match the exact ones to 1e-12; scipy's fall short by up to
+5.9e-10.
+
 ## Speed
 
 One thread, on an AMD Ryzen 7 5700G, Rust 1.99, Python 3.12 (numpy 2.4):
@@ -100,10 +165,27 @@ Newton iteration to 1e-8). `cargo validate speed orbit` reruns them.
 
 At 100 the Python packages' own call overhead is part of their time.
 
+The radial-velocity fits above, from the same starting guesses (scipy
+with its own differenced Jacobian, as usual; the starting offsets
+computed outside its timing):
+
+| Case | rustellar-orbit | scipy 1.17.1 + exoplanet-core 0.4.0 |
+|---|--:|--:|
+| single | 0.16 ms | 4.04 ms |
+| eccentric | 1.43 ms | 20.37 ms |
+| near circular | 0.11 ms | 3.90 ms |
+| high e | 1.15 ms | 12.66 ms |
+| two orbits, trend | 0.92 ms | 17.47 ms |
+| jitter | 1.95 ms | 171.08 ms |
+| sparse jitter | 0.35 ms | 38.77 ms |
+
 ## References
 
 - Brandt, T. D., et al. 2021, AJ, 162, 186 (orvara; tabulated starters)
+- Golub, G. H., & Pereyra, V. 1973, SIAM J. Numer. Anal., 10, 413
+- Kaufman, L. 1975, BIT, 15, 49
 - Markley, F. L. 1995, Celest. Mech. Dyn. Astron., 63, 101
+- More, J. J. 1978, in Numerical Analysis, LNM 630, 105
 - Raposo-Pulido, V., & Pelaez, J. 2017, MNRAS, 467, 1702
 
 ## License
