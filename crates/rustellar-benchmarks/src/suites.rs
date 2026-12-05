@@ -418,7 +418,7 @@ fn speed_report(name: &str, threads: NonZeroUsize) -> String {
             &references(fit::reference()),
         ),
         "ls" => ls::report(
-            &ls::run(threads, &ls::EXACT, &ls::FAST),
+            &ls::run(threads, &ls::EXACT, &ls::FAST, &ls::MULTIBAND),
             &references(ls::reference()),
             threads,
         ),

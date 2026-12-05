@@ -208,10 +208,18 @@ fn the_ls_table() {
     assert_eq!(lc.len(), 1000);
     let days: Vec<f64> = lc.time().iter().map(|t| t.as_days()).collect();
     assert!(days.windows(2).all(|w| w[0] < w[1]) && days[999] < 30.0);
-    let timings = ls::run(TWO, &[(100, 50)], &[(100, 64)]);
-    assert_eq!(timings.len(), 4);
+    let timings = ls::run(TWO, &[(100, 50)], &[(100, 64)], &[(20, 30)]);
+    assert_eq!(timings.len(), 8);
     assert_eq!(timings[0].0, "exact 100 x 50 1");
     assert_eq!(timings[3].0, "fast 100 x 64 1e-12");
+    assert_eq!(timings[4].0, "multiband shared 20 x 30 1");
+    assert_eq!(timings[7].0, "multiband independent 20 x 30 2");
+    let bands = ls::bands(20);
+    assert_eq!(bands.len(), 3);
+    assert_eq!(
+        bands[2].time()[0].as_days() - bands[0].time()[0].as_days(),
+        0.74
+    );
     let refs = table(&[
         "slow 1000 x 10000,astropy 7.2.0,0.54",
         "fast 1000 x 10000,astropy 7.2.0,0.0074",
@@ -228,6 +236,16 @@ fn the_ls_table() {
     assert!(out.contains("| 1,000 x 10,000 | - | - | 7.4 ms |"), "{out}");
     assert!(
         out.contains("| 1,000,000 x 1,000,000 | - | - | - |"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "| Points per band x frequencies | Model | 1 thread | 2 threads | astropy 7.2.0 |"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("| 3 x 100 x 10,000 | independent | - | - | - |"),
         "{out}"
     );
 }

@@ -24,6 +24,9 @@
 //! - [`LombScargle::false_alarm_probability`] and its inverse
 //!   [`LombScargle::false_alarm_level`]: how likely noise alone gives a
 //!   peak so high ([`FalseAlarm`]: Baluev 2008, Davies, naive, single).
+//! - [`Multiband`]: several bands at once (VanderPlas & Ivezic 2015), one
+//!   sinusoid for all or each its own ([`BandModel`]), each band with its
+//!   own offset; its power, peaks and each band's sinusoid, exactly.
 //!
 //! # Examples
 //!
@@ -43,6 +46,7 @@ mod fast;
 mod fft;
 mod frequencies;
 mod model;
+mod multiband;
 mod nufft;
 mod parallel;
 mod peaks;
@@ -56,6 +60,7 @@ pub use error::LsError;
 pub use fap::FalseAlarm;
 pub use frequencies::{AutoFrequency, Frequencies};
 pub use model::Sinusoid;
+pub use multiband::{BandModel, Multiband};
 pub use peaks::Peak;
 pub use periodogram::{LombScargle, Mean, Normalization, Periodogram};
 

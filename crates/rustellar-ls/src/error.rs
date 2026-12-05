@@ -48,6 +48,8 @@ pub enum LsError {
         /// The fewest points needed.
         needed: usize,
     },
+    /// A multiband periodogram was given no bands.
+    NoBands,
 }
 
 impl fmt::Display for LsError {
@@ -69,6 +71,7 @@ impl fmt::Display for LsError {
             Self::NotUniform => write!(f, "the fast method needs an even grid of frequencies"),
             Self::NotProbability => write!(f, "the probability must be above 0 and below 1"),
             Self::TooFewPoints { needed } => write!(f, "at least {needed} points are needed"),
+            Self::NoBands => write!(f, "at least one band is needed"),
         }
     }
 }

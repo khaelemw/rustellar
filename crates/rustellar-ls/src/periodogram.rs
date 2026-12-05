@@ -124,6 +124,17 @@ impl LombScargle {
         let (first, last) = (time[0].as_days(), time[time.len() - 1].as_days());
         let centre = first + 0.5 * (last - first);
         let e_min = lc.flux_err().iter().copied().fold(f64::INFINITY, f64::min);
+        let ls = Self::setup(lc, mean, centre, e_min);
+        if ls.chi2_ref <= 0.0 {
+            return Err(LsError::NoVariation);
+        }
+        Ok(ls)
+    }
+
+    /// `lc` set up with times less `centre` and weights `(e_min / e)^2`,
+    /// whatever its reference chi-squared.
+    pub(crate) fn setup(lc: &LightCurve, mean: Mean, centre: f64, e_min: f64) -> Self {
+        let time = lc.time();
         let weight: Vec<f64> = lc
             .flux_err()
             .iter()
@@ -155,11 +166,8 @@ impl LombScargle {
             chi2_ref.add(wi * y * y);
         }
         let chi2_ref = chi2_ref.value();
-        if chi2_ref <= 0.0 {
-            return Err(LsError::NoVariation);
-        }
         let time: Vec<f64> = time.iter().map(|t| t.as_days() - centre).collect();
-        Ok(Self {
+        Self {
             halves: time.iter().map(|&t| split(t)).collect(),
             time,
             centre,
@@ -170,7 +178,7 @@ impl LombScargle {
             mean,
             chi2_ref,
             threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
-        })
+        }
     }
 
     /// The same, computed on `threads` threads.
@@ -349,12 +357,18 @@ impl LombScargle {
 
     /// `fit`'s power in `normalization`.
     pub(crate) fn normalized(&self, fit: Fit, normalization: Normalization) -> f64 {
-        match normalization {
-            Normalization::Standard => fit.reduction / self.chi2_ref,
-            Normalization::Model => fit.reduction / fit.chi2,
-            Normalization::Log => (fit.reduction / fit.chi2).ln_1p(),
-            Normalization::Psd => 0.5 * fit.reduction * self.scale,
-        }
+        normalize(fit, normalization, self.chi2_ref, self.scale)
+    }
+}
+
+/// `fit`'s power in `normalization`, with the reference chi-squared
+/// `chi2_ref` in weights scaled by `scale`.
+pub(crate) fn normalize(fit: Fit, normalization: Normalization, chi2_ref: f64, scale: f64) -> f64 {
+    match normalization {
+        Normalization::Standard => fit.reduction / chi2_ref,
+        Normalization::Model => fit.reduction / fit.chi2,
+        Normalization::Log => (fit.reduction / fit.chi2).ln_1p(),
+        Normalization::Psd => 0.5 * fit.reduction * scale,
     }
 }
 
