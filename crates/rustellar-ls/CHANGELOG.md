@@ -14,6 +14,9 @@ All notable changes to this crate are recorded here. The format follows
   regularisation; its power in every normalisation, peaks refined off the
   grid, and each band's sinusoid with standard errors.
 - `LsError::NoBands`.
+- `Multiband::power_fast`: the multiband power on an even grid, every
+  power within a tolerance, from each band's non-uniform FFTs, exact
+  wherever the error bound fails (both band models).
 
 ### Changed
 

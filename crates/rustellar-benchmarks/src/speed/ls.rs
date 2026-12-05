@@ -35,6 +35,8 @@ pub const FAST: [(u32, u32); 5] = [
 ];
 /// The multiband sizes: points per band (three bands) and frequencies.
 pub const MULTIBAND: [(u32, u32); 2] = [(100, 10_000), (1_000, 10_000)];
+/// The multiband fast method's sizes: points per band and frequencies.
+pub const MULTIBAND_FAST: [(u32, u32); 2] = [(1_000, 100_000), (100_000, 1_000_000)];
 /// The fast method's tolerances.
 pub const TOLERANCES: [f64; 2] = [1e-6, 1e-12];
 
@@ -94,13 +96,15 @@ pub type Timing = (String, f64);
 /// The exact method at `exact`'s sizes on one thread and on `threads`, the
 /// fast one at `fast`'s on `threads` to each tolerance, and the multiband
 /// one's two models at `multiband`'s sizes (points per band) on one thread
-/// and on `threads`; the best of three each, as astropy's.
+/// and on `threads`, and its fast method's two models at `multiband_fast`'s
+/// on `threads` to each tolerance; the best of three each, as astropy's.
 #[must_use]
 pub fn run(
     threads: NonZeroUsize,
     exact: &[(u32, u32)],
     fast: &[(u32, u32)],
     multiband: &[(u32, u32)],
+    multiband_fast: &[(u32, u32)],
 ) -> Vec<Timing> {
     let mut out = vec![];
     for &(n, nf) in exact {
@@ -141,6 +145,24 @@ pub fn run(
             }
         }
     }
+    for &(n, nf) in multiband_fast {
+        let (curves, frequencies) = (bands(n), grid(nf));
+        for (name, model) in [
+            ("shared", BandModel::Shared),
+            ("independent", BandModel::Independent),
+        ] {
+            let mb = Multiband::new(&curves, Mean::Floating, model)
+                .expect("valid")
+                .with_threads(threads);
+            for tolerance in TOLERANCES {
+                let s = best(3, 1, || {
+                    mb.power_fast(&frequencies, Normalization::Standard, tolerance)
+                        .expect("an even grid")
+                });
+                out.push((format!("multiband fast {name} {n} x {nf} {tolerance:e}"), s));
+            }
+        }
+    }
     out
 }
 
@@ -152,9 +174,10 @@ fn size(n: u32, nf: u32) -> String {
     format!("{} x {}", thousands(f64::from(n)), thousands(f64::from(nf)))
 }
 
-/// The README's three tables: the exact method against astropy's slow and
-/// cython ones, the fast method against astropy's fast one, and the
-/// multiband periodogram against astropy's flexible one.
+/// The README's four tables: the exact method against astropy's slow and
+/// cython ones, the fast method against astropy's fast one, the multiband
+/// periodogram against astropy's flexible one, and its fast method against
+/// astropy's multiband fast one.
 #[must_use]
 pub fn report(timings: &[Timing], references: &[Reference], threads: NonZeroUsize) -> String {
     let astropy = package(references, "astropy");
@@ -210,6 +233,30 @@ pub fn report(timings: &[Timing], references: &[Reference], threads: NonZeroUsiz
                 ours(timings, &format!("multiband {name} {n} x {nf} 1")),
                 ours(timings, &format!("multiband {name} {n} x {nf} {threads}")),
                 theirs(format!("multiband {name} {n} x {nf}")),
+            )
+            .expect("a string");
+        }
+    }
+    write!(
+        out,
+        "\nThe multiband fast method on {threads} threads, three bands, against \
+         {astropy}'s multiband fast method (`sb_method=\"fast\"`: each band's fast \
+         periodogram, combined; independent sinusoids only, and weighted by the \
+         sum of each band's squared powers, not its chi-squared, so not the same \
+         power):\n\n\
+         | Points per band x frequencies | Model | tolerance 1e-6 | tolerance 1e-12 | {astropy} |\n\
+         |---|---|--:|--:|--:|\n"
+    )
+    .expect("a string");
+    for (n, nf) in MULTIBAND_FAST {
+        for name in ["shared", "independent"] {
+            writeln!(
+                out,
+                "| 3 x {} | {name} | {} | {} | {} |",
+                size(n, nf),
+                ours(timings, &format!("multiband fast {name} {n} x {nf} 1e-6")),
+                ours(timings, &format!("multiband fast {name} {n} x {nf} 1e-12")),
+                theirs(format!("multiband fast {n} x {nf}")),
             )
             .expect("a string");
         }
