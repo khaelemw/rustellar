@@ -1,0 +1,17 @@
+case,package,seconds
+joint two_bands_noiseless lm 2-point,batman 2.5.1,0.009373805263174674
+joint two_bands_noiseless trf 3-point,batman 2.5.1,0.01875485000018671
+joint two_bands_noiseless tight,batman 2.5.1,0.021284666666664027
+joint two_bands_noiseless PyTransit,PyTransit 2.6.18,0.01686149999659392
+joint two_bands lm 2-point,batman 2.5.1,0.021962175000226125
+joint two_bands trf 3-point,batman 2.5.1,0.041787524999563175
+joint two_bands tight,batman 2.5.1,0.0747089500000584
+joint two_bands PyTransit,PyTransit 2.6.18,0.03407890000016778
+joint mixed_cadence lm 2-point,batman 2.5.1,0.1190056999985245
+joint mixed_cadence trf 3-point,batman 2.5.1,0.18290979999801493
+joint mixed_cadence tight,batman 2.5.1,0.3861451000011584
+joint mixed_cadence PyTransit,PyTransit 2.6.18,0.031699299997853814
+joint separate_k lm 2-point,batman 2.5.1,0.020952988888893742
+joint separate_k trf 3-point,batman 2.5.1,0.041549900000063644
+joint separate_k tight,batman 2.5.1,0.06415080000078888
+joint separate_k PyTransit,PyTransit 2.6.18,0.035706740000023274

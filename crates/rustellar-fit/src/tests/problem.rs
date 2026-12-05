@@ -1,9 +1,14 @@
 use crate::lm::Residuals;
-use crate::problem::{Problem, onto_inner_edge, onto_physical, params_from, values_of};
+use crate::problem::{Problem, onto_inner_edge, onto_physical, onto_valid, params_from, values_of};
 use crate::{
     Epoch, ImpactParameter, LightCurve, LimbDarkening, Parameter, RadiusRatio, ScaledSemiMajorAxis,
     TimeDelta, TransitFit, TransitParams,
 };
+
+/// The indices of `fit`'s free parameters.
+fn indices(fit: &TransitFit<'_>) -> Vec<usize> {
+    fit.free().iter().map(|p| p.index()).collect()
+}
 
 fn start() -> TransitParams {
     TransitParams::new(
@@ -33,7 +38,7 @@ fn curve() -> LightCurve {
 fn projects_onto_the_feasible_region() {
     let lc = curve();
     let fit = every(&lc);
-    let mut p = Problem::new(&fit, values_of(start(), 1.0));
+    let mut p = Problem::new(&fit, values_of(start(), 1.0), indices(&fit));
     let mut x = [0.5, -1.0, -0.1, 0.5, -3.0, 0.9, 0.3, 0.0, 0.0, -2.0];
     p.project(&mut x);
     let [_, period, k, a_rs, b, u1, u2, _, _, baseline] = x;
@@ -77,7 +82,7 @@ fn projects_onto_the_feasible_region() {
 fn infeasible_points() {
     let lc = curve();
     let fit = every(&lc);
-    let mut p = Problem::new(&fit, values_of(start(), 1.0));
+    let mut p = Problem::new(&fit, values_of(start(), 1.0), indices(&fit));
     let mut out = vec![0.0; 100];
     let good = values_of(start(), 1.0);
     for (i, bad) in [(9, 0.0), (2, -0.1), (3, 0.5), (5, 2.0), (1, 0.0), (7, 0.95)] {
@@ -103,7 +108,7 @@ fn onto_the_inner_edge() {
     // u1 > 2 sqrt(-u2)), and one past both edges.
     let lc = curve();
     let fit = every(&lc);
-    let mut p = Problem::new(&fit, values_of(start(), 1.0));
+    let mut p = Problem::new(&fit, values_of(start(), 1.0), indices(&fit));
     let mut out = vec![0.0; 100];
     for (u1, u2) in [
         (3.0, -1.5),
@@ -175,28 +180,44 @@ fn bounds_on_the_free_coefficients() {
     };
     // On u1 + u2 = 1 with u2 fixed: the normal is u1's alone.
     let fit = TransitFit::new(&lc, start()).with_fixed(Parameter::U2);
-    let p = Problem::new(&fit, at(0.6, 0.4));
+    let p = Problem::new(&fit, at(0.6, 0.4), indices(&fit));
     let bounds = p.bounds(&p.free_values());
     assert_eq!(bounds.len(), 1);
     assert_eq!(bounds[0][5], -1.0);
     assert_eq!(bounds[0].iter().filter(|&&g| g != 0.0).count(), 1);
     // With u1 fixed instead, u2's alone.
     let fit = TransitFit::new(&lc, start()).with_fixed(Parameter::U1);
-    let p = Problem::new(&fit, at(0.6, 0.4));
+    let p = Problem::new(&fit, at(0.6, 0.4), indices(&fit));
     let bounds = p.bounds(&p.free_values());
     assert_eq!(bounds[0][5], -1.0);
     // Both fixed: no bound to keep to.
     let fit = TransitFit::new(&lc, start())
         .with_fixed(Parameter::U1)
         .with_fixed(Parameter::U2);
-    let p = Problem::new(&fit, at(0.6, 0.4));
+    let p = Problem::new(&fit, at(0.6, 0.4), indices(&fit));
     assert!(p.bounds(&p.free_values()).is_empty());
     // The triangle's corner (0, 0): two bounds.
     let fit =
         TransitFit::new(&lc, start()).with_limb_darkening_bounds(LimbDarkeningBounds::Physical);
-    let p = Problem::new(&fit, at(0.0, 0.0));
+    let p = Problem::new(&fit, at(0.0, 0.0), indices(&fit));
     assert_eq!(p.bounds(&p.free_values()).len(), 2);
     // Inside: none.
-    let p = Problem::new(&fit, at(0.4, 0.25));
+    let p = Problem::new(&fit, at(0.4, 0.25), indices(&fit));
     assert!(p.bounds(&p.free_values()).is_empty());
+}
+
+/// With one coefficient fixed, only the free one moves, onto the valid
+/// range's edge.
+#[test]
+fn onto_the_valid_range_moving_the_free_one() {
+    for free in [(true, false), (false, true), (true, true)] {
+        let (u1, u2) = onto_valid(0.9, 0.2, free);
+        assert!(u1 + u2 <= 1.0 && u1 + u2 > 1.0 - 1e-15);
+        assert_eq!((u1 == 0.9, u2 == 0.2), (!free.0, !free.1));
+    }
+    assert_eq!(onto_valid(0.9, 0.2, (false, false)), (0.9, 0.2));
+    assert_eq!(onto_valid(3.0, -1.5, (true, false)).0, 2.0 * 1.5f64.sqrt());
+    assert_eq!(onto_valid(4.0, -2.5, (false, true)), (4.0, -4.0));
+    // Inside: left alone.
+    assert_eq!(onto_valid(0.4, 0.25, (true, true)), (0.4, 0.25));
 }

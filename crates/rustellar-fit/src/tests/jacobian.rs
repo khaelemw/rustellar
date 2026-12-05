@@ -8,6 +8,11 @@ use crate::{
     TimeDelta, TransitFit, TransitParams,
 };
 
+/// The indices of `fit`'s free parameters.
+fn indices(fit: &TransitFit<'_>) -> Vec<usize> {
+    fit.free().iter().map(|p| p.index()).collect()
+}
+
 fn params(b: f64) -> TransitParams {
     TransitParams::new(
         Epoch::from_days(0.5).unwrap(),
@@ -31,7 +36,7 @@ fn curve() -> LightCurve {
 /// (central, steps of 1e-7 of each value's scale), against each column's
 /// largest entry.
 fn worst(fit: &TransitFit<'_>, values: [f64; COUNT]) -> f64 {
-    let mut p = Problem::new(fit, values);
+    let mut p = Problem::new(fit, values, indices(fit));
     let x = p.free_values();
     let (m, n) = (p.len(), x.len());
     let mut jac = vec![0.0; m * n];
@@ -93,7 +98,7 @@ fn falls_back_at_the_largest_radius_ratio() {
     let fit = TransitFit::new(&lc, params(0.3));
     let mut values = values_of(params(0.3), 1.0);
     values[2] = RadiusRatio::MAX;
-    let mut p = Problem::new(&fit, values);
+    let mut p = Problem::new(&fit, values, indices(&fit));
     let x = p.free_values();
     let mut jac = vec![0.0; p.len() * x.len()];
     assert!(!p.jacobian(&x, &mut jac));

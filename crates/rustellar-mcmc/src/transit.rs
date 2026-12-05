@@ -13,8 +13,10 @@ use rustellar_model::TransitModel;
 use crate::rng::Rng;
 use crate::{LogProbability, McmcError};
 
+pub use crate::joint::{JointCoordinate, JointPosterior};
+
 thread_local! {
-    static BUFFER: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+    pub(crate) static BUFFER: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Newton's constant, m^3 kg^-1 s^-2 (CODATA 2018), as `rustellar-fit`.
@@ -202,7 +204,7 @@ impl Prior {
 }
 
 /// The values of every fit parameter, in [`Parameter::ALL`]'s order.
-type Values = [f64; 10];
+pub(crate) type Values = [f64; 10];
 
 pub(crate) fn slot(p: Parameter) -> usize {
     Parameter::ALL
@@ -283,34 +285,7 @@ impl<'a> TransitPosterior<'a> {
             Some(exposure) => TransitModel::with_exposure(times, exposure),
             None => TransitModel::new(times),
         };
-        let free = |p| fit.is_free(p);
-        let mut coordinates = Vec::new();
-        for (p, c) in [
-            (Parameter::MidTime, Coordinate::MidTime),
-            (Parameter::Period, Coordinate::Period),
-            (Parameter::RadiusRatio, Coordinate::RadiusRatio),
-            (Parameter::SemiMajorAxis, Coordinate::SemiMajorAxis),
-            (Parameter::ImpactParameter, Coordinate::ImpactParameter),
-        ] {
-            if free(p) {
-                coordinates.push(c);
-            }
-        }
-        match (free(Parameter::U1), free(Parameter::U2)) {
-            (true, true) => coordinates.extend([Coordinate::Q1, Coordinate::Q2]),
-            (true, false) => coordinates.push(Coordinate::U1),
-            (false, true) => coordinates.push(Coordinate::U2),
-            (false, false) => {}
-        }
-        match (free(Parameter::ECosW), free(Parameter::ESinW)) {
-            (true, true) => coordinates.extend([Coordinate::SqrtECosW, Coordinate::SqrtESinW]),
-            (true, false) => coordinates.push(Coordinate::ECosW),
-            (false, true) => coordinates.push(Coordinate::ESinW),
-            (false, false) => {}
-        }
-        if free(Parameter::Baseline) {
-            coordinates.push(Coordinate::Baseline);
-        }
+        let coordinates = coordinates_for(|p| fit.is_free(p));
         if coordinates.is_empty() {
             return Err(McmcError::NoDimensions);
         }
@@ -456,22 +431,7 @@ impl<'a> TransitPosterior<'a> {
     /// The fit parameters behind the coordinates, in [`Parameter::ALL`]'s
     /// order.
     fn fit_parameters(&self) -> Vec<Parameter> {
-        let mut out: Vec<Parameter> = self
-            .coordinates
-            .iter()
-            .flat_map(|&c| match c {
-                Coordinate::MidTime => vec![Parameter::MidTime],
-                Coordinate::Period => vec![Parameter::Period],
-                Coordinate::RadiusRatio => vec![Parameter::RadiusRatio],
-                Coordinate::SemiMajorAxis => vec![Parameter::SemiMajorAxis],
-                Coordinate::ImpactParameter => vec![Parameter::ImpactParameter],
-                Coordinate::U1 | Coordinate::Q1 => vec![Parameter::U1],
-                Coordinate::U2 | Coordinate::Q2 => vec![Parameter::U2],
-                Coordinate::ECosW | Coordinate::SqrtECosW => vec![Parameter::ECosW],
-                Coordinate::ESinW | Coordinate::SqrtESinW => vec![Parameter::ESinW],
-                Coordinate::Baseline => vec![Parameter::Baseline],
-            })
-            .collect();
+        let mut out: Vec<Parameter> = self.coordinates.iter().map(|&c| parameter_of(c)).collect();
         out.sort_unstable();
         out
     }
@@ -521,6 +481,56 @@ impl LogProbability for TransitPosterior<'_> {
                 .sum::<f64>()
         });
         (-0.5f64).mul_add(chi2, lp)
+    }
+}
+
+/// The coordinates that sample the parameters `free` says are free, in
+/// order.
+pub(crate) fn coordinates_for(free: impl Fn(Parameter) -> bool) -> Vec<Coordinate> {
+    let mut coordinates = Vec::new();
+    for (p, c) in [
+        (Parameter::MidTime, Coordinate::MidTime),
+        (Parameter::Period, Coordinate::Period),
+        (Parameter::RadiusRatio, Coordinate::RadiusRatio),
+        (Parameter::SemiMajorAxis, Coordinate::SemiMajorAxis),
+        (Parameter::ImpactParameter, Coordinate::ImpactParameter),
+    ] {
+        if free(p) {
+            coordinates.push(c);
+        }
+    }
+    match (free(Parameter::U1), free(Parameter::U2)) {
+        (true, true) => coordinates.extend([Coordinate::Q1, Coordinate::Q2]),
+        (true, false) => coordinates.push(Coordinate::U1),
+        (false, true) => coordinates.push(Coordinate::U2),
+        (false, false) => {}
+    }
+    match (free(Parameter::ECosW), free(Parameter::ESinW)) {
+        (true, true) => coordinates.extend([Coordinate::SqrtECosW, Coordinate::SqrtESinW]),
+        (true, false) => coordinates.push(Coordinate::ECosW),
+        (false, true) => coordinates.push(Coordinate::ESinW),
+        (false, false) => {}
+    }
+    if free(Parameter::Baseline) {
+        coordinates.push(Coordinate::Baseline);
+    }
+    coordinates
+}
+
+/// The fit parameter behind `c` (`q1` and `sqrt(e) cos w` stand for
+/// `u1` and `e cos w`, `q2` and `sqrt(e) sin w` for `u2` and `e sin w`).
+pub(crate) const fn parameter_of(c: Coordinate) -> Parameter {
+    match c {
+        Coordinate::MidTime => Parameter::MidTime,
+        Coordinate::Period => Parameter::Period,
+        Coordinate::RadiusRatio => Parameter::RadiusRatio,
+        Coordinate::SemiMajorAxis => Parameter::SemiMajorAxis,
+        Coordinate::ImpactParameter => Parameter::ImpactParameter,
+        Coordinate::U1 | Coordinate::Q1 => Parameter::U1,
+        Coordinate::U2 | Coordinate::Q2 => Parameter::U2,
+        Coordinate::ECosW | Coordinate::SqrtECosW => Parameter::ECosW,
+        Coordinate::ESinW | Coordinate::SqrtESinW => Parameter::ESinW,
+        Coordinate::Baseline => Parameter::Baseline,
     }
 }
 
@@ -588,7 +598,7 @@ pub(crate) fn values_from_coordinates(
 }
 
 /// Every parameter's value for `params` and `baseline`.
-fn values_of(params: TransitParams, baseline: f64) -> Values {
+pub(crate) fn values_of(params: TransitParams, baseline: f64) -> Values {
     let (u1, u2) = params.limb_darkening().quadratic_coefficients();
     let e = params.eccentricity();
     let (e_cos, e_sin) = if e == 0.0 {
@@ -654,7 +664,7 @@ pub(crate) fn coordinate_of(c: Coordinate, v: &Values) -> f64 {
 }
 
 /// The transit's parameters, or `None` where the model refuses them.
-fn params_from(v: &Values) -> Option<TransitParams> {
+pub(crate) fn params_from(v: &Values) -> Option<TransitParams> {
     let [t0, period, k, a_rs, b, u1, u2, e_cos, e_sin, _] = *v;
     let circular = TransitParams::new(
         Epoch::from_days(t0).ok()?,

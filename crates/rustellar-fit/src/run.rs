@@ -1,7 +1,10 @@
 //! Running a set-up's fit.
 
 use crate::lm::{self, Residuals, Settings};
-use crate::parameter::BASE;
+use rustellar_core::Epoch;
+use rustellar_model::TransitParams;
+
+use crate::parameter::{BASE, COUNT};
 use crate::problem::{Problem, STEP, values_of};
 use crate::{FitError, FitResult, Parameter, TransitFit};
 
@@ -61,32 +64,15 @@ impl TransitFit<'_> {
         self.check()?;
         let mut values = values_of(self.start, self.baseline);
         let (t0, period) = (values[0], values[1]);
-        let time = self.lc.time();
-        let (first, last) = time
-            .iter()
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
-                (lo.min(t.as_days()), hi.max(t.as_days()))
-            });
+        let (first, last) = span(self.lc.time(), (f64::INFINITY, f64::NEG_INFINITY));
         if self.is_free(Parameter::MidTime) {
             let shift = ((0.5 * (first + last) - t0) / period).round();
             values[0] = shift.mul_add(period, t0);
         }
-        let duration = self.start.t14().map_or(0.01 * period, |t14| t14.as_days());
-        let scales = [
-            duration,
-            duration / ((last - first) / period).max(1.0),
-            values[2],
-            values[3],
-            values[4].max(values[2]),
-            1.0,
-            1.0,
-            1.0,
-            1.0,
-            values[BASE],
-        ];
+        let scales = scales(self.start, &values, (first, last));
 
-        let mut problem = Problem::new(self, values);
         let free = self.free();
+        let mut problem = Problem::new(self, values, free.iter().map(|p| p.index()).collect());
         let steps: Vec<f64> = free.iter().map(|p| STEP * scales[p.index()]).collect();
         let mut x0 = problem.free_values();
         // Onto the limb-darkening bounds, where the start is outside them.
@@ -100,4 +86,35 @@ impl TransitFit<'_> {
         let values = problem.values_at(&solution.x);
         Ok(FitResult::new(values, free, steps, solution))
     }
+}
+
+/// The first and last of `times` in days, and of `so_far`.
+pub(crate) fn span(times: &[Epoch], so_far: (f64, f64)) -> (f64, f64) {
+    times.iter().fold(so_far, |(lo, hi), t| {
+        (lo.min(t.as_days()), hi.max(t.as_days()))
+    })
+}
+
+/// Each parameter's scale, for its differencing step: the mid-time's the
+/// transit's duration (from `start`), the period's that over the orbits
+/// the data from `first` to `last` span, the rest their size.
+pub(crate) fn scales(
+    start: TransitParams,
+    values: &[f64; COUNT],
+    (first, last): (f64, f64),
+) -> [f64; COUNT] {
+    let period = values[1];
+    let duration = start.t14().map_or(0.01 * period, |t14| t14.as_days());
+    [
+        duration,
+        duration / ((last - first) / period).max(1.0),
+        values[2],
+        values[3],
+        values[4].max(values[2]),
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        values[BASE],
+    ]
 }

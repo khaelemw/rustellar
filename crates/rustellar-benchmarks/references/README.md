@@ -65,8 +65,12 @@ versions gives the same files, to the last digit for the exact
 | `make_ls_models.py` | ls: exact peaks and best-fit sinusoids | `ls_models.csv` |
 | `make_ls_fap.py` | ls: exact false-alarm probabilities | `ls_fap.csv` |
 | `make_ls_multiband_reference.py` | ls: multiband powers, peaks and sinusoids at 40 digits, and astropy's LombScargleMultiband | `ls_multiband_points.csv`, `ls_multiband_powers.csv`, `ls_multiband_models.csv` |
+| `make_ls_multiband_fap.py` | ls: multiband false-alarm probabilities and levels at 40 digits | `ls_multiband_fap.csv` |
+| `make_core_tcb_reference.py` | core: TCB to TDB and back at 40 digits, and astropy's | `crates/rustellar-core/tests/reference/tcb_tdb.csv` |
 | `make_fit_reference.py` | fit: batman and PyTransit with scipy's least_squares | `fit_*.csv` |
+| `make_fit_joint_reference.py` | fit: joint fits of several light curves, batman and PyTransit with scipy's least_squares | `joint_*.csv` |
 | `make_vet_reference.py` | vet: LEO-Vetter and exovetter on shared curves | `vet_references.csv` |
+| `make_vet_window_reference.py` | vet: spectral windows and their peaks at 40 digits | `window_points.csv`, `window_values.csv`, `window_peaks.csv` |
 | `make_mcmc_diagnostics_reference.py` | mcmc: emcee's and ArviZ's diagnostics | `crates/rustellar-mcmc/tests/reference/` |
 | `make_transit_posterior_reference.py` | mcmc: emcee with batman on one transit | `crates/rustellar-mcmc/tests/reference/` |
 | `make_transit_regimes_posterior_reference.py` | mcmc: emcee with batman on a grazing transit and an eccentric orbit with a density prior | `crates/rustellar-mcmc/tests/reference/` |
@@ -89,6 +93,7 @@ AMD Ryzen 7 5700G.
 | `bench_tls.py` | transitleastsquares |
 | `bench_ls.py` | astropy's LombScargle and LombScargleMultiband |
 | `bench_fit.py` | batman and PyTransit fits with scipy |
+| `bench_fit_joint.py` | batman and PyTransit joint fits with scipy |
 | `mcmc_transit_speed.py` | emcee with batman and with PyTransit |
 | `mcmc_move_study.py` | emcee's autocorrelation times per move |
 | `mcmc_zeus_study.py` | zeus's slice sampler |

@@ -57,6 +57,13 @@ durations, inclination and stellar density derived from the result.
   density; `e cos w` hardly affects a transit at all (its error is above 1
   at 1e-4 noise per point). On an eccentric orbit the Jacobian is found by
   finite differences.
+- `JointFit`: one transit fitted to several light curves at once (other
+  instruments, cadences or bands). The orbit is shared, and the radius
+  ratio too unless each light curve gets its own (a transmission
+  spectrum); the limb darkening and baseline are each light curve's own,
+  and each keeps its own exposure, bounds and threads. One solve over
+  every parameter gives a `JointResult`: each light curve's `FitResult`
+  and the joint covariance.
 - Standard errors and the covariance come from the fit's own `R` factor,
   not the normal equations. The depth, durations, inclination and stellar
   density are given with first-order errors. On simulated noise, every
@@ -107,6 +114,28 @@ errors agree with these to 6e-4. The other cases are where they fail:
   it 40 times further from the exact average at 15 samples. PyTransit
   averages the same way as this crate.
 
+### Joint fits
+
+The same methods fitting several light curves jointly
+(`tests/joint.rs`): two bands with their own limb darkening and
+baselines, without and with noise; a 2-minute light curve beside a
+30-minute one, averaged over its exposures; and three bands each with its
+own radius ratio. The excess chi-squared, as above:
+
+| Case | lm, 2-point | trf, 3-point | trf, 3-point, tolerances 1e-15 | PyTransit, trf, 3-point |
+|---|--:|--:|--:|--:|
+| Two bands, noiseless | 3e-10 | 3e-10 | 3e-10 | 1e-8 |
+| Two bands | 3e-6 | 3e-6 | 7e-10 | 4e-6 |
+| Short and long cadence | 0.87 | 0.87 | 0.87 | 1.5e-4 |
+| Three bands, own radius ratios | 4e-8 | 8e-8 | 5e-8 | 5e-7 |
+
+No method reaches a lower chi-squared, and where they reach the same
+minimum their standard errors agree with these to 3e-4. batman's 0.87
+in the mixed case is its exposure averaging again. One light curve given
+to `JointFit` gives `TransitFit`'s answer to the bit; on 200 simulated
+pairs of light curves the shared parameters' pulls have mean within 0.2
+of 0 and standard deviation within 0.2 of 1.
+
 Noiseless light curves from this crate's model are recovered to 1e-9 or
 better (`tests/recovery.rs`), and batman's noiseless flux to within the
 difference between the two models (batman is accurate to about 2e-8).
@@ -133,6 +162,11 @@ runs the Rust timings alone.
 | Small planet | 12 ms | 6.9 ms† | 17 ms† | 27 ms† | 56 ms† | 8.3 ms† |
 | Grazing | 12 ms | 380 ms | 17 ms† | 23 ms† | 39 ms† | 8.5 ms† |
 | Long cadence | 8.3 ms | 200 ms | 190 ms | 290 ms | 300 ms | 19 ms |
+
+| Joint: two bands, noiseless | 2.1 ms | 9.4 ms | - | 19 ms | 21 ms | 17 ms |
+| Joint: two bands | 6.3 ms | 22 ms | - | 42 ms | 75 ms | 34 ms |
+| Joint: short and long cadence | 7.3 ms | 120 ms | - | 180 ms | 390 ms | 32 ms |
+| Joint: three bands, own radius ratios | 3.7 ms | 21 ms | - | 42 ms | 64 ms | 36 ms |
 
 † stopped short of the minimum (chi-squared 3.6 to 45,000 higher; see
 the accuracy table), so these didn't do the same work. Where a method
