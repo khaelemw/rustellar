@@ -1,0 +1,236 @@
+use std::f64::consts::PI;
+use std::num::NonZeroUsize;
+
+use crate::{
+    AstrometricOrbit, AstrometricParameter, AstrometricPeriodogram, Astrometry, Motion, OrbitError,
+};
+
+/// Noiseless positions of `orbit` with an offset, a proper motion and a
+/// parallax; with small deterministic perturbations if `noise`.
+fn positions(orbit: &AstrometricOrbit, n: usize, noise: f64) -> Astrometry {
+    let time: Vec<f64> = (0..n)
+        .map(|i| 13.7 * i as f64 + 0.37 * (i * i % 7) as f64)
+        .collect();
+    let pa: Vec<f64> = time.iter().map(|t| (t / 58.1).sin()).collect();
+    let pd: Vec<f64> = time.iter().map(|t| 0.4 * (t / 58.1).cos()).collect();
+    let (mut ra, mut dec) = (Vec::new(), Vec::new());
+    for (i, &t) in time.iter().enumerate() {
+        let (x, y) = orbit.offset(t);
+        let wiggle = noise * ((i * 7919 % 113) as f64 / 56.0 - 1.0);
+        ra.push(x + 2.0 + 0.003 * (t - 400.0) + 4.0 * pa[i] + wiggle);
+        dec.push(y - 1.0 - 0.002 * (t - 400.0) + 4.0 * pd[i] - 0.7 * wiggle);
+    }
+    let corr: Vec<f64> = (0..n).map(|i| 0.3 * ((i % 5) as f64 / 2.0 - 1.0)).collect();
+    Astrometry::positions(time, &ra, &dec, &vec![0.1; n], &vec![0.15; n], Some(&corr))
+        .unwrap()
+        .with_parallax_factors(pa, pd)
+        .unwrap()
+}
+
+#[test]
+fn campbell_round_trip_at_any_inclination() {
+    for &(i, w, node) in &[
+        (1.1, 0.7, 2.0),
+        (1e-3, 4.0, 0.5),
+        (PI - 1e-3, 1.0, 3.0),
+        (PI / 2.0, 5.5, 0.1),
+    ] {
+        let o = AstrometricOrbit::from_campbell(400.0, 0.3, 120.0, 2.5, i, w, node).unwrap();
+        let back =
+            AstrometricOrbit::from_thiele_innes(400.0, 0.3, 120.0, o.thiele_innes()).unwrap();
+        assert!((back.semi_major_axis() - 2.5).abs() < 1e-14, "{i}");
+        assert!((back.inclination() - i).abs() < 1e-12, "{i}");
+        // The angles are only well defined away from face-on.
+        if (0.01..PI - 0.01).contains(&i) {
+            assert!((back.argument_of_periastron() - w).abs() < 1e-13, "{i}");
+            assert!((back.ascending_node() - node).abs() < 1e-13, "{i}");
+        }
+    }
+    // (w, W) and (w + pi, W + pi) are the same orbit: W comes back in [0, pi).
+    let o = AstrometricOrbit::from_campbell(10.0, 0.0, 0.0, 1.0, 0.8, 1.0, 4.0).unwrap();
+    assert!((o.ascending_node() - (4.0 - PI)).abs() < 1e-14);
+    assert!((o.argument_of_periastron() - (1.0 + PI)).abs() < 1e-14);
+}
+
+#[test]
+fn fall_in_chi_squared_matches_the_two_fits() {
+    let truth = AstrometricOrbit::from_campbell(310.0, 0.4, 77.0, 0.5, 1.0, 2.0, 0.6).unwrap();
+    let data = positions(&truth, 70, 0.05);
+    let search = AstrometricPeriodogram::new(data)
+        .unwrap()
+        .with_reference_time(400.0)
+        .unwrap()
+        .with_eccentricities(vec![0.0, 0.4], 6)
+        .unwrap();
+    let null = search.chi_squared_null().unwrap();
+    let periods = [150.0, 310.0, 523.0];
+    let result = search.run(&periods, NonZeroUsize::MIN).unwrap();
+    for (k, &p) in periods.iter().enumerate() {
+        let fit = search
+            .fit(
+                p,
+                result.eccentricities()[k],
+                result.times_of_periastron()[k],
+            )
+            .unwrap();
+        let fall = result.delta_chi_squared()[k];
+        assert!(
+            (null - fit.chi_squared() - fall).abs() <= 1e-9 * null,
+            "{p}: {fall} against {}",
+            null - fit.chi_squared()
+        );
+    }
+    assert_eq!(result.best(), 1);
+    let power = result.power();
+    assert!(power.iter().all(|&v| (0.0..=1.0).contains(&v)));
+}
+
+#[test]
+fn recovers_the_orbit_without_noise() {
+    let truth = AstrometricOrbit::from_campbell(310.0, 0.4, 77.0, 0.5, 1.0, 2.0, 0.6).unwrap();
+    let data = positions(&truth, 50, 0.0);
+    let search = AstrometricPeriodogram::new(data)
+        .unwrap()
+        .with_reference_time(400.0)
+        .unwrap();
+    let fit = search.fit(310.0, 0.4, 77.0).unwrap();
+    assert!(fit.chi_squared() < 1e-20, "{}", fit.chi_squared());
+    let got = fit.orbit().unwrap().thiele_innes();
+    for (g, t) in got.iter().zip(truth.thiele_innes()) {
+        assert!((g - t).abs() < 1e-12, "{g} {t}");
+    }
+    assert!((fit.value(AstrometricParameter::Parallax).unwrap() - 4.0).abs() < 1e-12);
+    assert!((fit.value(AstrometricParameter::RaProperMotion).unwrap() - 0.003).abs() < 1e-15);
+    assert_eq!(
+        fit.value(AstrometricParameter::RaAcceleration),
+        Err(OrbitError::Index)
+    );
+    assert!(fit.standard_error(AstrometricParameter::A).unwrap() > 0.0);
+    let background = search.fit_background().unwrap();
+    assert!(background.orbit().is_none() && background.campbell_covariance().is_none());
+    assert_eq!(background.parameters().len(), 5);
+    assert!((background.chi_squared() - search.chi_squared_null().unwrap()).abs() < 1e-9);
+}
+
+#[test]
+fn along_scan_finds_the_period() {
+    let truth = AstrometricOrbit::from_campbell(200.0, 0.0, 10.0, 1.0, 0.6, 0.0, 1.0).unwrap();
+    let n = 80;
+    let time: Vec<f64> = (0..n).map(|i| 11.3 * f64::from(i)).collect();
+    let psi: Vec<f64> = (0..n).map(|i| 0.9 * f64::from(i)).collect();
+    let w: Vec<f64> = time
+        .iter()
+        .zip(&psi)
+        .map(|(&t, &s)| {
+            let (x, y) = truth.offset(t);
+            (x + 0.5 + 0.001 * t) * s.sin() + (y - 0.2) * s.cos()
+        })
+        .collect();
+    let data = Astrometry::along_scan(time, &w, &vec![0.05; 80], &psi).unwrap();
+    let search = AstrometricPeriodogram::new(data).unwrap();
+    let periods = search.periods(30.0, 3000.0, 4.0).unwrap();
+    assert!(periods.windows(2).all(|p| p[0] < p[1]));
+    let result = search.run(&periods, NonZeroUsize::MIN).unwrap();
+    let best = result.periods()[result.best()];
+    // Within half a grid step (P^2 / (4 span) / 2, about 5.6).
+    assert!((best - 200.0).abs() < 6.0, "{best}");
+    let fit = search.fit(200.0, 0.0, 10.0).unwrap();
+    assert!((fit.orbit().unwrap().semi_major_axis() - 1.0).abs() < 1e-10);
+    assert!((fit.orbit().unwrap().inclination() - 0.6).abs() < 1e-10);
+}
+
+#[test]
+fn the_same_on_any_number_of_threads() {
+    let truth = AstrometricOrbit::from_campbell(310.0, 0.4, 77.0, 0.5, 1.0, 2.0, 0.6).unwrap();
+    let search = AstrometricPeriodogram::new(positions(&truth, 60, 0.05))
+        .unwrap()
+        .with_motion(Motion::Accelerated)
+        .unwrap()
+        .with_eccentricities(vec![0.0, 0.3, 0.6], 5)
+        .unwrap();
+    let periods = search.periods(20.0, 2000.0, 3.0).unwrap();
+    let one = search.run(&periods, NonZeroUsize::MIN).unwrap();
+    let four = search.run(&periods, NonZeroUsize::new(4).unwrap()).unwrap();
+    assert_eq!(one, four);
+}
+
+#[test]
+fn campbell_covariance_by_finite_differences() {
+    let truth = AstrometricOrbit::from_campbell(310.0, 0.4, 77.0, 0.5, 1.0, 2.0, 0.6).unwrap();
+    let search = AstrometricPeriodogram::new(positions(&truth, 60, 0.05)).unwrap();
+    let fit = search.fit(310.0, 0.4, 77.0).unwrap();
+    let cov = fit.campbell_covariance().unwrap();
+    // J Sigma J^T with J by central differences.
+    let ti = fit.orbit().unwrap().thiele_innes();
+    let elements = |c: [f64; 4]| {
+        let o = AstrometricOrbit::from_thiele_innes(310.0, 0.4, 77.0, c).unwrap();
+        [
+            o.semi_major_axis(),
+            o.inclination(),
+            o.argument_of_periastron(),
+            o.ascending_node(),
+        ]
+    };
+    let mut jac = [[0.0; 4]; 4];
+    for k in 0..4 {
+        let h = 1e-6;
+        let (mut up, mut down) = (ti, ti);
+        up[k] += h;
+        down[k] -= h;
+        let (eu, ed) = (elements(up), elements(down));
+        for r in 0..4 {
+            jac[r][k] = (eu[r] - ed[r]) / (2.0 * h);
+        }
+    }
+    use AstrometricParameter::{A, B, F, G};
+    let names = [A, B, F, G];
+    for r in 0..4 {
+        for c in 0..4 {
+            let mut want = 0.0;
+            for k in 0..4 {
+                for l in 0..4 {
+                    want += jac[r][k] * fit.covariance(names[k], names[l]).unwrap() * jac[c][l];
+                }
+            }
+            let got = cov[r * 4 + c];
+            assert!(
+                (got - want).abs() <= 1e-6 * want.abs().max(1e-12),
+                "{r} {c}: {got} {want}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rejects_bad_input() {
+    let t = vec![0.0, 1.0];
+    assert_eq!(
+        Astrometry::positions(
+            t.clone(),
+            &[0.0; 2],
+            &[0.0; 2],
+            &[1.0; 2],
+            &[1.0; 2],
+            Some(&[0.0, 1.0])
+        ),
+        Err(OrbitError::Correlation)
+    );
+    assert_eq!(
+        Astrometry::along_scan(t, &[0.0; 2], &[0.0; 2], &[0.0; 2]),
+        Err(OrbitError::Errors)
+    );
+    // A parallax factor that is constant is the offset again.
+    let n = 20;
+    let time: Vec<f64> = (0..n).map(f64::from).collect();
+    let data = Astrometry::positions(time, &[0.0; 20], &[0.0; 20], &[1.0; 20], &[1.0; 20], None)
+        .unwrap()
+        .with_parallax_factors(vec![1.0; 20], vec![0.0; 20])
+        .unwrap();
+    let search = AstrometricPeriodogram::new(data).unwrap();
+    assert_eq!(search.chi_squared_null(), Err(OrbitError::Degenerate));
+    let few = Astrometry::along_scan(vec![0.0, 1.0, 2.0], &[0.0; 3], &[1.0; 3], &[0.0; 3]).unwrap();
+    assert_eq!(
+        AstrometricPeriodogram::new(few),
+        Err(OrbitError::TooFewPoints)
+    );
+}

@@ -5,7 +5,9 @@
 //!
 //! Then the radial-velocity fits of rustellar-orbit's reference test,
 //! against scipy fitting exoplanet-core's model from the same guesses; and
-//! The Joker's marginal likelihoods against thejoker's.
+//! The Joker's marginal likelihoods against thejoker's; and astrometric
+//! periodograms against numpy's least squares, and the background fit
+//! against htof's.
 
 use std::f64::consts::PI;
 use std::fmt::Write;
@@ -13,7 +15,9 @@ use std::num::NonZeroUsize;
 
 use std::time::Instant;
 
-use rustellar_orbit::{Joker, JokerPrior, Kepler, Orbit, RvData, RvFit};
+use rustellar_orbit::{
+    AstrometricPeriodogram, Astrometry, Joker, JokerPrior, Kepler, Motion, Orbit, RvData, RvFit,
+};
 
 use super::{Reference, best, package, seconds};
 
@@ -266,6 +270,114 @@ pub fn joker_report(timings: &[Timing], references: &[Reference]) -> String {
             case.trim_start_matches("joker "),
             per(Some(*s)),
             per(seconds(references, "thejoker", case)),
+        )
+        .expect("a string");
+    }
+    out
+}
+
+const ASTROMETRY_CASES: &str =
+    include_str!("../../../rustellar-orbit/tests/reference/astrometry_cases.csv");
+const ASTROMETRY_EPOCHS: &str =
+    include_str!("../../../rustellar-orbit/tests/reference/astrometry_epochs.csv");
+
+/// The astrometric periodogram's grid, as the reference script: periods,
+/// eccentricities above zero, and times of periastron per eccentricity.
+pub const ASTROMETRY_PERIODS: usize = 1000;
+const ASTROMETRY_ECCENTRICITIES: [f64; 3] = [0.0, 0.3, 0.6];
+const ASTROMETRY_PHASES: usize = 4;
+/// Trials per periodogram: the circular orbit and each eccentricity's
+/// phases at every period.
+pub const ASTROMETRY_TRIALS: usize = ASTROMETRY_PERIODS * (1 + 2 * ASTROMETRY_PHASES);
+
+/// numpy's and htof's times, as the script that ran them recorded them.
+#[must_use]
+pub fn astrometry_reference() -> &'static str {
+    include_str!("../../data/speed_orbit_astrometry.csv")
+}
+
+/// Each case of rustellar-orbit's astrometry reference: the periodogram
+/// over [`ASTROMETRY_TRIALS`] trials (`astrometry <case>`, seconds for
+/// all), and the background's fit (`background <case>`, seconds per fit),
+/// one thread.
+#[must_use]
+pub fn run_astrometry(repeats: usize) -> Vec<Timing> {
+    let rows = |csv: &'static str| {
+        csv.lines()
+            .skip(1)
+            .map(|l| l.split(',').collect::<Vec<_>>())
+    };
+    let num = |s: &str| -> f64 { s.parse().expect("a number") };
+    let mut out = Vec::new();
+    for c in rows(ASTROMETRY_CASES) {
+        let epochs: Vec<Vec<&str>> = rows(ASTROMETRY_EPOCHS).filter(|r| r[0] == c[0]).collect();
+        let col = |i: usize| epochs.iter().map(|r| num(r[i])).collect::<Vec<f64>>();
+        let mut data = if c[1] == "positions" {
+            Astrometry::positions(col(1), &col(2), &col(3), &col(4), &col(5), Some(&col(6)))
+        } else {
+            Astrometry::along_scan(col(1), &col(7), &col(8), &col(9))
+        }
+        .expect("valid");
+        if !epochs[0][10].is_empty() {
+            data = data.with_parallax_factors(col(10), col(11)).expect("valid");
+        }
+        let motion = if c[2] == "accelerated" {
+            Motion::Accelerated
+        } else {
+            Motion::Linear
+        };
+        let search = AstrometricPeriodogram::new(data)
+            .expect("enough data")
+            .with_motion(motion)
+            .expect("enough data")
+            .with_reference_time(num(c[3]))
+            .expect("finite")
+            .with_eccentricities(ASTROMETRY_ECCENTRICITIES.to_vec(), ASTROMETRY_PHASES)
+            .expect("valid");
+        // Log-spaced from 20 to 3000, as numpy's geomspace.
+        #[allow(clippy::cast_precision_loss)]
+        let periods: Vec<f64> = (0..ASTROMETRY_PERIODS)
+            .map(|k| 20.0 * (150.0_f64.ln() * k as f64 / (ASTROMETRY_PERIODS - 1) as f64).exp())
+            .collect();
+        let run = || search.run(&periods, NonZeroUsize::MIN).expect("runs");
+        out.push((format!("astrometry {}", c[0]), best(repeats, 1, run)));
+        if c[1] == "positions" {
+            let fit = || search.fit_background().expect("fits");
+            out.push((format!("background {}", c[0]), best(repeats, 100, fit)));
+        }
+    }
+    out
+}
+
+/// The README's astrometry table: nanoseconds per periodogram trial, and
+/// microseconds per background fit.
+#[must_use]
+pub fn astrometry_report(timings: &[Timing], references: &[Reference]) -> String {
+    let numpy = package(references, "numpy");
+    let htof = package(references, "htof");
+    let mut out = format!(
+        "| Case | rustellar-orbit | {numpy} | rustellar-orbit, background | {htof}, background |\n\
+         |---|--:|--:|--:|--:|\n"
+    );
+    #[allow(clippy::cast_precision_loss)]
+    let per = |s: Option<f64>| {
+        s.map_or_else(
+            || "-".to_owned(),
+            |s| format!("{:.0} ns", s * 1e9 / ASTROMETRY_TRIALS as f64),
+        )
+    };
+    let micro = |s: Option<f64>| s.map_or_else(|| "-".to_owned(), |s| format!("{:.1} µs", s * 1e6));
+    for (case, s) in timings.iter().filter(|(c, _)| c.starts_with("astrometry ")) {
+        let name = case.trim_start_matches("astrometry ");
+        let background = format!("background {name}");
+        let ours = timings.iter().find(|(c, _)| *c == background).map(|t| t.1);
+        writeln!(
+            out,
+            "| {name} | {} | {} | {} | {} |",
+            per(Some(*s)),
+            per(seconds(references, "numpy", case)),
+            micro(ours),
+            micro(seconds(references, "htof", &background)),
         )
         .expect("a string");
     }

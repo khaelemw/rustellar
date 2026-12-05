@@ -459,7 +459,11 @@ fn speed_report(name: &str, threads: NonZeroUsize) -> String {
             );
             let joker =
                 orbit::joker_report(&orbit::run_joker(5), &references(orbit::joker_reference()));
-            format!("{kepler}\n{rv}\n{joker}")
+            let astrometry = orbit::astrometry_report(
+                &orbit::run_astrometry(3),
+                &references(orbit::astrometry_reference()),
+            );
+            format!("{kepler}\n{rv}\n{joker}\n{astrometry}")
         }
         _ => tls::report(
             &{

@@ -77,6 +77,7 @@ versions gives the same files, to the last digit for the exact
 | `make_orbit_kepler_reference.py` | orbit: Kepler's equation at 50 digits, and exoplanet-core's | `crates/rustellar-orbit/tests/reference/kepler.csv` |
 | `make_orbit_rv_reference.py` | orbit: radial velocities at 40 digits and exoplanet-core's; synthetic fits, exact (mpmath) and by scipy on exoplanet-core's model | `crates/rustellar-orbit/tests/reference/rv_*.csv` |
 | `make_orbit_joker_reference.py` | orbit: The Joker's marginal likelihoods at 40 digits and thejoker's | `crates/rustellar-orbit/tests/reference/joker_*.csv` |
+| `make_orbit_astrometry_reference.py` | orbit: astrometric periodogram trials and linear fits at 50 digits, numpy's and htof's; orvara's orbit offsets | `crates/rustellar-orbit/tests/reference/astrometry_*.csv` |
 | `verify_exovetter_odd_even.py` | vet: checks exovetter's odd/even test on its own functions | printed |
 
 ## Speed references
@@ -100,6 +101,7 @@ AMD Ryzen 7 5700G.
 | `bench_orbit.py` | exoplanet-core's and PyTransit's Kepler solvers |
 | `bench_orbit_rv.py` | scipy's radial-velocity fits on exoplanet-core's model |
 | `bench_orbit_joker.py` | thejoker's marginal likelihoods |
+| `bench_orbit_astrometry.py` | numpy's astrometric periodogram and htof's background fit |
 | `mcmc_transit_speed.py` | emcee with batman and with PyTransit |
 | `mcmc_move_study.py` | emcee's autocorrelation times per move |
 | `mcmc_zeus_study.py` | zeus's slice sampler |

@@ -3,7 +3,9 @@
 Keplerian orbits in pure Rust: Kepler's equation solved to full double
 precision, radial-velocity orbits without the textbook formula's
 cancellation, least-squares fits of orbits to radial velocities from
-several instruments, and The Joker's posteriors for sparse data.
+several instruments, The Joker's posteriors for sparse data, and
+astrometric orbits: a periodogram and linear fits over the Thiele-Innes
+constants, from positions or along-scan measurements.
 
 Part of [rustellar](https://github.com/khaelemw/rustellar). Use it on its own, or through the
 `rustellar` crate with the `orbit` feature.
@@ -82,6 +84,28 @@ and faster than the common solvers.
   `O(n L^2)`, from the QR of the whitened, prior-scaled design matrix on
   the identity, with no cancellation; on threads, the same for a seed on
   any number.
+
+- `AstrometricPeriodogram`: astrometric orbits from two-dimensional
+  positions (with correlated errors) or one-dimensional measurements along
+  scan directions (`Astrometry`), over a linear background: offsets, a
+  proper motion, optionally an acceleration (`Motion`), and the parallax
+  from parallax factors the caller supplies. At a trial period,
+  eccentricity and time of periastron the orbit is linear in its four
+  Thiele-Innes constants (as in Wright & Howard 2009), so the best orbit
+  and background there are a least-squares solve; `run` scores a grid of
+  trials by the fall in `chi^2` from the background alone, on threads (the
+  same on any number). The background's QR is computed once; each trial
+  projects the orbit's four columns out of it and sums the squares of the
+  residual's components along them, so the fall is computed directly,
+  never as a difference of two `chi^2`. Circular trials need one time of
+  periastron per period (it is absorbed in the constants).
+  - `fit` at one trial and `fit_background` with no orbit
+    (`AstrometricFit`): every linear parameter with its covariance, by QR,
+    and the Campbell elements' covariance propagated from it.
+  - `AstrometricOrbit`: Thiele-Innes constants to and from Campbell
+    elements (`a`, `i`, `w`, `W`), through `A + G`, `B - F`, `A - G` and
+    `B + F`, so the inclination is exact face-on and edge-on; and the
+    offset at any time, with `cos E - e` as `(1 - e) - (1 - cos E)`.
 
 ```rust
 use rustellar_orbit::Kepler;
@@ -179,6 +203,42 @@ its values are those without. Rejection sampling here keeps samples in
 proportion to their likelihood (the kept samples' mean `ln P` agrees with
 the likelihood-weighted prior's to 1.9 standard errors over 1,510 kept).
 
+### Astrometric orbits
+
+Three synthetic cases (`tests/astrometry.rs`): 60 two-dimensional
+positions with correlated errors, parallax and a proper motion; 90
+along-scan measurements with parallax and an acceleration; and 200
+positions with an orbit a fifth the size of the errors. Against exact
+values (mpmath, 50 digits, from the original measurements), numpy 2.4.3's
+`lstsq` with exoplanet-core's Kepler solver alongside. The fall in `chi^2`
+at 150 trials per case, worst relative error:
+
+| Case | this crate | numpy (two fits differenced) |
+|---|--:|--:|
+| positions | 2.0e-14 | 1.6e-13 |
+| along scan, accelerated | 9.6e-14 | 7.4e-8 |
+| faint | 2.1e-14 | 2.5e-13 |
+
+The linear fits, worst parameter's error in its standard deviations (htof
+1.2.1's `AstrometricFitter` for the background of the two-dimensional
+cases):
+
+| Case | fit | this crate | numpy | htof |
+|---|---|--:|--:|--:|
+| positions | background | 9.1e-14 | 8.9e-12 | 1.2e-6 |
+| positions | orbit at the truth | 9.6e-14 | 2.8e-11 | - |
+| along scan | background | 7.9e-14 | 2.0e-9 | - |
+| along scan | orbit at the truth | 6.4e-14 | 2.9e-9 | - |
+| faint | background | 4.5e-13 | 4.0e-12 | 8.4e-7 |
+| faint | orbit at the truth | 4.2e-13 | 1.0e-10 | - |
+
+htof builds its normal matrix in float32; built in float64 its error falls
+to 1.6e-8. The standard errors here are within 1e-5 of the exact ones.
+
+The offset on eight orbits (`e` from 0 to 0.999, 40 times each), worst
+error over the semi-major axis: this crate 5.6e-16, orvara 1.2.1's
+relative orbit (`calc_offsets`, the same Thiele-Innes convention) 3.8e-15.
+
 ## Speed
 
 One thread, on an AMD Ryzen 7 5700G, Rust 1.99, Python 3.12 (numpy 2.4):
@@ -222,8 +282,23 @@ prior, one thread (thejoker: `marginal_ln_likelihood`, in memory):
 | single (10 velocities) | 1,693 ns | 6,836 ns |
 | trend (12 velocities) | 2,029 ns | 14,075 ns |
 
+The astrometric periodogram per trial, over 1,000 periods from 20 to
+3,000 d with the circular orbit and `e` = 0.3 and 0.6 at four times of
+periastron (9,000 trials; numpy: the textbook loop, the design vectorised
+and `lstsq` per trial); and the background's fit (htof: `fit_line` on a
+fitter built once, its set-up not timed; this crate's sets up each time):
+
+| Case | rustellar-orbit | numpy 2.4.3 | rustellar-orbit, background | htof 1.2.1, background |
+|---|--:|--:|--:|--:|
+| positions (60) | 10,483 ns | 77,561 ns | 7.4 µs | 308.0 µs |
+| along scan (90) | 13,145 ns | 81,208 ns | - | - |
+| faint (200) | 34,164 ns | 99,300 ns | 17.1 µs | 651.1 µs |
+
 ## References
 
+- Binnendijk, L. 1960, Properties of Double Stars (Univ. of Pennsylvania
+  Press)
+- Brandt, G. M., et al. 2021, AJ, 162, 230 (htof)
 - Brandt, T. D., et al. 2021, AJ, 162, 186 (orvara; tabulated starters)
 - Kipping, D. M. 2013, MNRAS, 434, L51
 - Golub, G. H., & Pereyra, V. 1973, SIAM J. Numer. Anal., 10, 413
@@ -233,6 +308,7 @@ prior, one thread (thejoker: `marginal_ln_likelihood`, in memory):
 - Price-Whelan, A. M., et al. 2017, ApJ, 837, 20 (The Joker)
 - Price-Whelan, A. M., et al. 2020, ApJ, 895, 2
 - Raposo-Pulido, V., & Pelaez, J. 2017, MNRAS, 467, 1702
+- Wright, J. T., & Howard, A. W. 2009, ApJS, 182, 205
 
 ## License
 
