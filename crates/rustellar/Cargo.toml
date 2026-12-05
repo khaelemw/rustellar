@@ -16,11 +16,12 @@ exclude = ["/tests/"]
 # build compiles only what it uses. rustellar-core is always included.
 [features]
 default = []
-full = ["bls", "detrend", "fit", "ls", "mcmc", "model", "orbit", "tls", "vet"]
+full = ["bls", "detrend", "fit", "joint", "ls", "mcmc", "model", "orbit", "tls", "vet"]
 # With `vet`, each search also brings its conversion into a vet candidate.
 bls = ["dep:rustellar-bls", "rustellar-vet?/bls"]
 detrend = ["dep:rustellar-detrend"]
 fit = ["dep:rustellar-fit"]
+joint = ["dep:rustellar-joint"]
 ls = ["dep:rustellar-ls"]
 mcmc = ["dep:rustellar-mcmc"]
 model = ["dep:rustellar-model"]
@@ -37,6 +38,7 @@ rustellar-bls = { workspace = true, optional = true }
 rustellar-core.workspace = true
 rustellar-detrend = { workspace = true, optional = true }
 rustellar-fit = { workspace = true, optional = true }
+rustellar-joint = { workspace = true, optional = true }
 rustellar-ls = { workspace = true, optional = true }
 rustellar-mcmc = { workspace = true, optional = true }
 rustellar-model = { workspace = true, optional = true }

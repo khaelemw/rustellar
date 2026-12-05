@@ -59,7 +59,7 @@ const fn speed(crate_name: &'static str, about: &'static str, minutes: f64) -> S
 }
 
 /// Every suite, accuracy first.
-pub const SUITES: [Suite; 30] = [
+pub const SUITES: [Suite; 31] = [
     accuracy(
         "many",
         "tls",
@@ -236,6 +236,11 @@ pub const SUITES: [Suite; 30] = [
         "Kepler's equation against exoplanet-core and PyTransit",
         0.3,
     ),
+    speed(
+        "joint",
+        "the joint log-probability against batman with exoplanet-core",
+        0.1,
+    ),
 ];
 
 /// The suites of `crate_name` that measure `measure`.
@@ -399,7 +404,7 @@ pub fn run(suite: Suite, settings: &Settings) -> String {
 }
 
 fn speed_report(name: &str, threads: NonZeroUsize) -> String {
-    use speed::{bls, detrend, fit, ls, mcmc, model, orbit, references, tls, vet};
+    use speed::{bls, detrend, fit, joint, ls, mcmc, model, orbit, references, tls, vet};
     let start = Instant::now();
     let table = match name {
         "model" => model::report(&model::run(7), &references(model::reference())),
@@ -451,6 +456,7 @@ fn speed_report(name: &str, threads: NonZeroUsize) -> String {
             &mcmc::run(&mcmc::light_curve(), threads, mcmc::RUN),
             &references(mcmc::reference()),
         ),
+        "joint" => joint::report(&joint::run(7), &references(joint::reference())),
         "orbit" => {
             let kepler = orbit::report(&orbit::run(7), &references(orbit::reference()));
             let rv = orbit::rv_report(

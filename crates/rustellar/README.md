@@ -19,6 +19,7 @@ rustellar = { version = "0.1", features = ["tls", "vet"] }
 | `ls` | `rustellar-ls` | Lomb-Scargle periodogram |
 | `mcmc` | `rustellar-mcmc` | Ensemble MCMC and transit posteriors |
 | `orbit` | `rustellar-orbit` | Keplerian orbits: Kepler's equation, radial-velocity models, fits, The Joker and astrometric orbits |
+| `joint` | `rustellar-joint` | Joint radial-velocity and transit posteriors |
 | `vet` | `rustellar-vet` | Vetting transit candidates |
 | `full` | | All of the above |
 | `cuda` | | Runs the `bls` and `tls` searches on an NVIDIA GPU (needs Rust 1.88 or later) |

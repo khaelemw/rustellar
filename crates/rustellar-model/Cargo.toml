@@ -1,7 +1,7 @@
 [package]
 name = "rustellar-model"
 description = "Analytic transit light-curve model (Mandel & Agol, quadratic limb darkening) in pure Rust"
-version.workspace = true
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -16,6 +16,7 @@ rustellar-bls = { path = "crates/rustellar-bls", version = "0.1.0" }
 rustellar-core = { path = "crates/rustellar-core", version = "0.1.0" }
 rustellar-detrend = { path = "crates/rustellar-detrend", version = "0.1.0" }
 rustellar-fit = { path = "crates/rustellar-fit", version = "0.1.1" }
+rustellar-joint = { path = "crates/rustellar-joint", version = "0.1.0" }
 rustellar-ls = { path = "crates/rustellar-ls", version = "0.1.0" }
 rustellar-mcmc = { path = "crates/rustellar-mcmc", version = "0.1.0" }
 rustellar-model = { path = "crates/rustellar-model", version = "0.1.0" }
@@ -31,6 +32,8 @@ rustellar-vet = { path = "crates/rustellar-vet", version = "0.1.0" }
 [profile.dev.package.rustellar-bls]
 opt-level = 2
 [profile.dev.package.rustellar-fit]
+opt-level = 2
+[profile.dev.package.rustellar-joint]
 opt-level = 2
 [profile.dev.package.rustellar-mcmc]
 opt-level = 2

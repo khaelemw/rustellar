@@ -10,6 +10,7 @@ use std::time::Instant;
 pub mod bls;
 pub mod detrend;
 pub mod fit;
+pub mod joint;
 pub mod ls;
 pub mod mcmc;
 pub mod model;

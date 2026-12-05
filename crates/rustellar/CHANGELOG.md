@@ -10,6 +10,8 @@ All notable changes to this crate are recorded here. The format follows
 
 - The `orbit` feature: `rustellar-orbit` as `rustellar::orbit` (also in
   `full`).
+- The `joint` feature: `rustellar-joint` as `rustellar::joint` (also in
+  `full`).
 
 ## 0.1.0 - 2026-11-23
 

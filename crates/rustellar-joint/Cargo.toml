@@ -1,0 +1,23 @@
+[package]
+name = "rustellar-joint"
+description = "Joint radial-velocity and transit posteriors in pure Rust: one orbit from light curves and velocities, sampled by ensemble MCMC"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["astronomy", "exoplanet", "radial-velocity", "transit", "mcmc"]
+categories = ["science", "algorithms", "mathematics"]
+# The published package holds the library and its unit tests, which need no
+# files. The reference data and the integration tests that read it stay in
+# the source.
+exclude = ["/tests/"]
+
+[dependencies]
+rustellar-core.workspace = true
+rustellar-mcmc.workspace = true
+rustellar-model.workspace = true
+rustellar-orbit.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
