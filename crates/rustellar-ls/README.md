@@ -54,6 +54,10 @@ particular instrument.
   and the inverse. Methods (`FalseAlarm`): Baluev's (2008) approximation,
   the Davies bound, a naive count of independent frequencies, or a single
   frequency.
+- `Multiband`: one periodogram over several bands of one star (VanderPlas
+  & Ivezić 2015), each band with its own offset, and either one sinusoid
+  for every band or each band its own (`BandModel`); its power, peaks and
+  each band's sinusoid, exactly.
 
 ## Accuracy
 
@@ -180,6 +184,73 @@ assert_eq!(grid.min(), 0.01);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+## Multiband
+
+Several bands of one star (a survey's few broad bands, or the same star
+from two instruments) can be searched together. Each band keeps its own
+offset, since bands differ in their zero points. The sinusoid is either
+shared by every band (`BandModel::Shared`: two parameters whatever the
+number of bands, the most sensitive when the signal is about the same in
+each), or each band's own (`BandModel::Independent`: the bands' own
+reductions in chi-squared add). Both are exact linear least squares: the
+bands' sums are formed as for one band, with one time centre and weight
+scale for all, then added.
+
+astropy's `LombScargleMultiband` fits a base sinusoid and band sinusoids
+together. With one of each, that model is singular, so astropy adds a
+small penalty to the band terms by default (1e-6 of the trace), which
+biases the power. With `nterms_base=1, nterms_band=0` it is our shared
+model, and with `0, 1` our independent one, each up to that penalty.
+
+Compared with the same least squares at 40 digits on five seeded cases
+(three sparse bands measured together at about 60 epochs over 2,000 days;
+two bands at BJD-sized times with one sinusoid; two bands out of phase;
+four bands including a single point, a constant band and even sampling
+through its Nyquist frequency; and bands of three to five points), the
+largest error as a fraction of the periodogram's peak (floating mean,
+standard normalisation):
+
+| Case | Model | rustellar-ls | astropy (default) | astropy (no penalty) |
+|---|---|--:|--:|--:|
+| Sparse, three bands | shared | 5e-16 | 1e-9 | 8e-13 |
+| | independent | 6e-16 | 2e-5 | 8e-13 |
+| BJD-sized times | shared | 3e-16 | 5e-8 | 5e-11 |
+| | independent | 3e-16 | 1e-5 | 5e-11 |
+| Out of phase | shared | 6e-16 | 1e-7 | 4e-15 |
+| | independent | 6e-16 | 1e-5 | 5e3 |
+| Awkward bands | shared | 5e-16 | 4e-6 | 3e-15 |
+| | independent | 4e-16 | 2e-5 | 6e3 |
+| Three to five points | shared | 2e-15 | 8e-5 | 2e-15 |
+| | independent | 3e-14 | 8e-3 | 1e-13 |
+
+Every mean and normalisation is within ten rounding errors of the peak,
+plus four over how nearly the fit's terms depend on each other (three
+points with three parameters, in the last case). One frequency is left
+out, where they depend on each other to rounding. Without the penalty
+astropy's independent model is singular, and on some cases its power is
+meaningless. The peaks are refined to within 4e-13 of 1 / T of the
+40-digit peak, their powers within 6e-16, and each band's offset,
+cosine, sine and standard errors within 4e-14. With one band, the
+multiband periodogram is the single-band one, bit for bit.
+
+```rust
+use rustellar_ls::{BandModel, Frequencies, LightCurve, Mean, Multiband, Normalization};
+
+// Two bands with different zero points and cadences, one sinusoid.
+let signal = |t: f64| 0.02 * (std::f64::consts::TAU * 0.37 * t).sin();
+let g: Vec<f64> = (0..40).map(|i| 7.3 * f64::from(i)).collect();
+let r: Vec<f64> = (0..30).map(|i| 9.1 * f64::from(i) + 2.0).collect();
+let bands = [
+    LightCurve::from_days(g.clone(), g.iter().map(|&t| 15.0 + signal(t)).collect(), vec![1e-3; 40])?,
+    LightCurve::from_days(r.clone(), r.iter().map(|&t| 14.2 + signal(t)).collect(), vec![2e-3; 30])?,
+];
+let mb = Multiband::new(&bands, Mean::Floating, BandModel::Shared)?;
+let p = mb.power(&Frequencies::uniform(0.30, 1e-4, 1000)?, Normalization::Standard);
+let best = mb.peaks(&p, 1)[0];
+assert!((best.frequency() - 0.37).abs() < 1e-12);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
 ## Speed
 
 On an AMD Ryzen 7 5700G (8 cores, 16 threads), floating mean, standard
@@ -216,6 +287,21 @@ crate's own cache-blocked FFT, with bit-identical results on any number
 of threads. Frequencies below a few times 1 / T are computed exactly (see
 Accuracy), which takes most of the time on the smallest grids. `cargo
 bench -p rustellar-ls` times both methods alone.
+
+The multiband periodogram, three bands (the light curve above, its times
+0.37 days later and flux 0.1 higher per band), against astropy's flexible
+method (`nterms_base=1, nterms_band=0` for shared, `0, 1` for
+independent):
+
+| Points per band x frequencies | Model | 1 thread | 16 threads | astropy 7.2.0 |
+|---|---|--:|--:|--:|
+| 3 x 100 x 10,000 | shared | 21 ms | 3.8 ms | 0.53 s |
+| 3 x 100 x 10,000 | independent | 21 ms | 3.9 ms | 0.79 s |
+| 3 x 1,000 x 10,000 | shared | 0.21 s | 27 ms | 1.3 s |
+| 3 x 1,000 x 10,000 | independent | 0.21 s | 26 ms | 2.3 s |
+
+It costs the same per point and frequency as one band. astropy builds and
+solves the whole design matrix at each frequency.
 
 ## License
 

@@ -67,61 +67,30 @@ impl LombScargle {
     /// rounding; the derivative's zero is found to rounding.
     #[must_use]
     pub fn peaks(&self, periodogram: &Periodogram, count: usize) -> Vec<Peak> {
-        let p = periodogram.power();
-        let last = p.len() - 1;
-        let mut found: Vec<usize> = (0..=last)
-            .filter(|&k| (k == 0 || p[k] > p[k - 1]) && (k == last || p[k] >= p[k + 1]))
-            .collect();
-        // Highest first, the first of a tie.
-        found.sort_by(|&a, &b| p[b].total_cmp(&p[a]));
-        found.truncate(count);
-        let grid = periodogram.frequencies();
         let normalization = periodogram.normalization();
-        let residual = matches!(normalization, Normalization::Model | Normalization::Log);
-        let wide = has_avx2();
-        let mut buffer = Buffer::new(self.time.len());
-        let mut peaks: Vec<Peak> = found
-            .into_iter()
-            .map(|k| {
-                let f = grid.get(k);
-                let g = self.slope(f, &mut buffer);
-                // The neighbour the derivative points to.
-                let other = if g > 0.0 {
-                    (k < last).then_some(k + 1)
-                } else {
-                    k.checked_sub(1)
-                };
-                let frequency = other
-                    .map(|o| (grid.get(o), self.slope(grid.get(o), &mut buffer)))
-                    .filter(|&(_, go)| g != 0.0 && (go > 0.0) != (g > 0.0))
-                    .map_or(f, |(fo, go)| {
-                        let ((a, ga), (b, gb)) = if f < fo {
-                            ((f, g), (fo, go))
-                        } else {
-                            ((fo, go), (f, g))
-                        };
-                        itp(|x| self.slope(x, &mut buffer), a, b, ga, gb)
-                    });
-                let fit = self.fit(frequency, residual, wide, &mut buffer);
-                Peak {
-                    frequency,
-                    power: self.normalized(fit, normalization),
-                }
-            })
-            .collect();
-        peaks.sort_by(|a, b| b.power.total_cmp(&a.power));
-        peaks
+        let mut single = Single {
+            ls: self,
+            buffer: Buffer::new(self.time.len()),
+            residual: matches!(normalization, Normalization::Model | Normalization::Log),
+            wide: has_avx2(),
+            normalization,
+        };
+        refined(periodogram, count, &mut single)
     }
 
-    /// The derivative of the reduction in chi-squared at `f`, over `2 pi`:
-    /// `2 x . db - x . dA x` for the normal equations `A x = b` of the
-    /// centred terms, from the terms' derivatives `-t s` and `t c`
-    /// (centred too with a floating mean).
-    fn slope(&self, f: f64, buffer: &mut Buffer) -> f64 {
-        let (w, c_mean, s_mean) = self.centred(f, buffer);
-        let [cc, cs, ss, yc, ys] = self.sums(buffer);
+    /// The derivative of the reduction in chi-squared at `f`, over `2 pi`.
+    pub(crate) fn slope(&self, f: f64, buffer: &mut Buffer) -> f64 {
+        let (sums, d) = self.slope_sums(f, buffer);
         #[expect(clippy::cast_precision_loss, reason = "a point count")]
-        let (beta, gamma) = solve(cc, cs, ss, yc, ys, self.time.len() as f64);
+        slope_from(sums, d, self.time.len() as f64)
+    }
+
+    /// The normal equations' sums `[cc, cs, ss, yc, ys]` at `f` and their
+    /// derivatives over `2 pi`, from the terms' derivatives `-t s` and
+    /// `t c` (centred too with a floating mean).
+    pub(crate) fn slope_sums(&self, f: f64, buffer: &mut Buffer) -> ([f64; 5], [f64; 5]) {
+        let (w, c_mean, s_mean) = self.centred(f, buffer);
+        let sums = self.sums(buffer);
         // The terms' derivatives' weighted means, with a floating mean.
         let (mut du, mut dv) = (0.0, 0.0);
         if self.mean == Mean::Floating {
@@ -156,10 +125,95 @@ impl LombScargle {
             d[3] += wi * u * y;
             d[4] += wi * v * y;
         }
-        let [dcc, dcs, dss, dyc, dys] = d;
-        2.0 * (beta * dyc + gamma * dys)
-            - (2.0 * beta * beta * dcc + 2.0 * beta * gamma * dcs + 2.0 * gamma * gamma * dss)
+        (sums, d)
     }
+}
+
+/// The derivative of the reduction in chi-squared, over `2 pi`, from the
+/// normal equations' sums of `n` points and their derivatives:
+/// `2 x . db - x . dA x` for `A x = b`.
+pub(crate) fn slope_from(sums: [f64; 5], d: [f64; 5], n: f64) -> f64 {
+    let [cc, cs, ss, yc, ys] = sums;
+    let (beta, gamma) = solve(cc, cs, ss, yc, ys, n);
+    let [dcc, dcs, dss, dyc, dys] = d;
+    2.0 * (beta * dyc + gamma * dys)
+        - (2.0 * beta * beta * dcc + 2.0 * beta * gamma * dcs + 2.0 * gamma * gamma * dss)
+}
+
+/// What a periodogram's peaks are refined with: the power's derivative
+/// (up to a positive factor) and the power, at any frequency.
+pub(crate) trait Refine {
+    fn slope(&mut self, f: f64) -> f64;
+    fn power(&mut self, f: f64) -> f64;
+}
+
+/// One light curve's [`Refine`].
+struct Single<'a> {
+    ls: &'a LombScargle,
+    buffer: Buffer,
+    residual: bool,
+    wide: bool,
+    normalization: Normalization,
+}
+
+impl Refine for Single<'_> {
+    fn slope(&mut self, f: f64) -> f64 {
+        self.ls.slope(f, &mut self.buffer)
+    }
+
+    fn power(&mut self, f: f64) -> f64 {
+        let fit = self.ls.fit(f, self.residual, self.wide, &mut self.buffer);
+        self.ls.normalized(fit, self.normalization)
+    }
+}
+
+/// The `count` highest peaks of `periodogram`, highest first, each moved
+/// to the zero of `refine`'s slope between it and the neighbour the slope
+/// points to (where it changes sign there) and its power computed there.
+pub(crate) fn refined(
+    periodogram: &Periodogram,
+    count: usize,
+    refine: &mut impl Refine,
+) -> Vec<Peak> {
+    let p = periodogram.power();
+    let last = p.len() - 1;
+    let mut found: Vec<usize> = (0..=last)
+        .filter(|&k| (k == 0 || p[k] > p[k - 1]) && (k == last || p[k] >= p[k + 1]))
+        .collect();
+    // Highest first, the first of a tie.
+    found.sort_by(|&a, &b| p[b].total_cmp(&p[a]));
+    found.truncate(count);
+    let grid = periodogram.frequencies();
+    let mut peaks: Vec<Peak> = found
+        .into_iter()
+        .map(|k| {
+            let f = grid.get(k);
+            let g = refine.slope(f);
+            // The neighbour the derivative points to.
+            let other = if g > 0.0 {
+                (k < last).then_some(k + 1)
+            } else {
+                k.checked_sub(1)
+            };
+            let frequency = other
+                .map(|o| (grid.get(o), refine.slope(grid.get(o))))
+                .filter(|&(_, go)| g != 0.0 && (go > 0.0) != (g > 0.0))
+                .map_or(f, |(fo, go)| {
+                    let ((a, ga), (b, gb)) = if f < fo {
+                        ((f, g), (fo, go))
+                    } else {
+                        ((fo, go), (f, g))
+                    };
+                    itp(|x| refine.slope(x), a, b, ga, gb)
+                });
+            Peak {
+                frequency,
+                power: refine.power(frequency),
+            }
+        })
+        .collect();
+    peaks.sort_by(|a, b| b.power.total_cmp(&a.power));
+    peaks
 }
 
 /// The zero of `g` between `a` and `b` (`a < b`, `g(a)` and `g(b)` of

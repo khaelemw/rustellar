@@ -64,6 +64,7 @@ versions gives the same files, to the last digit for the exact
 | `make_ls_reference.py` | ls: exact powers and astropy's | `ls_points.csv`, `ls_powers.csv` |
 | `make_ls_models.py` | ls: exact peaks and best-fit sinusoids | `ls_models.csv` |
 | `make_ls_fap.py` | ls: exact false-alarm probabilities | `ls_fap.csv` |
+| `make_ls_multiband_reference.py` | ls: multiband powers, peaks and sinusoids at 40 digits, and astropy's LombScargleMultiband | `ls_multiband_points.csv`, `ls_multiband_powers.csv`, `ls_multiband_models.csv` |
 | `make_fit_reference.py` | fit: batman and PyTransit with scipy's least_squares | `fit_*.csv` |
 | `make_vet_reference.py` | vet: LEO-Vetter and exovetter on shared curves | `vet_references.csv` |
 | `make_mcmc_diagnostics_reference.py` | mcmc: emcee's and ArviZ's diagnostics | `crates/rustellar-mcmc/tests/reference/` |
@@ -86,7 +87,7 @@ AMD Ryzen 7 5700G.
 | `bench_detrend_ar.py` | statsmodels' autoregressive fit |
 | `bench_bls.py` | astropy's BoxLeastSquares |
 | `bench_tls.py` | transitleastsquares |
-| `bench_ls.py` | astropy's LombScargle |
+| `bench_ls.py` | astropy's LombScargle and LombScargleMultiband |
 | `bench_fit.py` | batman and PyTransit fits with scipy |
 | `mcmc_transit_speed.py` | emcee with batman and with PyTransit |
 | `mcmc_move_study.py` | emcee's autocorrelation times per move |

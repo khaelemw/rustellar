@@ -145,11 +145,22 @@ impl LombScargle {
         // The covariance in the flux's own units: the inverse of the
         // normal equations with weights 1 / e^2, the scaled ones times
         // `scale`.
-        let det = cc.mul_add(ss, -(cs * cs));
-        let covariance = full_rank(cc, ss, det, n).then(|| {
-            let k = 1.0 / (det * self.scale);
-            [ss * k, -cs * k, cc * k]
-        });
+        let covariance = covariance(cc, cs, ss, n, self.scale);
+        Ok(self.sinusoid(frequency, cosine, sine, covariance, (w, c_mean, s_mean)))
+    }
+
+    /// The sinusoid at `frequency` with the coefficients and their
+    /// covariance fitted, and this set-up's weights' sum and terms' means
+    /// `(w, cos, sin)` from [`centred`](Self::centred): the offset and
+    /// its error for this set-up's mean.
+    pub(crate) fn sinusoid(
+        &self,
+        frequency: f64,
+        cosine: f64,
+        sine: f64,
+        covariance: Option<[f64; 3]>,
+        (w, c_mean, s_mean): (f64, f64, f64),
+    ) -> Sinusoid {
         // The mean's variance, and the flux left as a constant once the
         // centred terms are fitted (zero to rounding: the flux is centred).
         let mean_variance = 1.0 / (w * self.scale);
@@ -173,7 +184,7 @@ impl LombScargle {
             Mean::Subtracted => (self.level, mean_variance),
             Mean::Zero => (0.0, 0.0),
         };
-        Ok(Sinusoid {
+        Sinusoid {
             frequency,
             reference: self.centre,
             offset,
@@ -181,6 +192,17 @@ impl LombScargle {
             sine,
             offset_error: offset_variance.sqrt(),
             covariance,
-        })
+        }
     }
+}
+
+/// The covariance `[aa, ab, bb]` of the coefficients from the normal
+/// equations' sums of `n` points in weights scaled by `scale`, in the
+/// flux's own units; none where the two terms are the same at the points.
+pub(crate) fn covariance(cc: f64, cs: f64, ss: f64, n: f64, scale: f64) -> Option<[f64; 3]> {
+    let det = cc.mul_add(ss, -(cs * cs));
+    full_rank(cc, ss, det, n).then(|| {
+        let k = 1.0 / (det * scale);
+        [ss * k, -cs * k, cc * k]
+    })
 }

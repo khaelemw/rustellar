@@ -4,13 +4,15 @@
 //! golden ratio, a 2.7-day sinusoid and even noise from the plastic
 //! number's multiples (no generator, so both packages see the same light
 //! curve), errors 1e-3; an even grid of frequencies from 0.01 per day,
-//! step 0.005.
+//! step 0.005. The multiband periodogram against astropy's
+//! `LombScargleMultiband` (`flexible`): three bands, each that light curve
+//! with its times 0.37 days later and its flux 0.1 higher per band.
 
 use std::fmt::Write;
 use std::num::NonZeroUsize;
 
 use rustellar_core::LightCurve;
-use rustellar_ls::{Frequencies, LombScargle, Mean, Normalization};
+use rustellar_ls::{BandModel, Frequencies, LombScargle, Mean, Multiband, Normalization};
 
 use super::bls::thousands;
 use super::{Reference, best, package, seconds, short};
@@ -31,6 +33,8 @@ pub const FAST: [(u32, u32); 5] = [
     (100_000, 100_000),
     (1_000_000, 1_000_000),
 ];
+/// The multiband sizes: points per band (three bands) and frequencies.
+pub const MULTIBAND: [(u32, u32); 2] = [(100, 10_000), (1_000, 10_000)];
 /// The fast method's tolerances.
 pub const TOLERANCES: [f64; 2] = [1e-6, 1e-12];
 
@@ -59,6 +63,25 @@ pub fn curve(n: u32) -> LightCurve {
     LightCurve::from_days(time, flux, vec![1e-3; n as usize]).expect("valid")
 }
 
+/// Three bands of `n` points each: [`curve`] with its times `0.37 b` days
+/// later and its flux `0.1 b` higher in band `b`.
+///
+/// # Panics
+///
+/// Never: the times rise and every value is finite.
+#[must_use]
+pub fn bands(n: u32) -> Vec<LightCurve> {
+    let lc = curve(n);
+    (0..3_u32)
+        .map(|b| {
+            let shift = 0.37 * f64::from(b);
+            let time = lc.time().iter().map(|t| t.as_days() + shift).collect();
+            let flux = lc.flux().iter().map(|y| y + 0.1 * f64::from(b)).collect();
+            LightCurve::from_days(time, flux, lc.flux_err().to_vec()).expect("valid")
+        })
+        .collect()
+}
+
 fn grid(count: u32) -> Frequencies {
     Frequencies::uniform(0.01, 0.005, count as usize).expect("valid")
 }
@@ -69,10 +92,16 @@ fn grid(count: u32) -> Frequencies {
 pub type Timing = (String, f64);
 
 /// The exact method at `exact`'s sizes on one thread and on `threads`, the
-/// fast one at `fast`'s on `threads` to each tolerance; the best of three
-/// each, as astropy's.
+/// fast one at `fast`'s on `threads` to each tolerance, and the multiband
+/// one's two models at `multiband`'s sizes (points per band) on one thread
+/// and on `threads`; the best of three each, as astropy's.
 #[must_use]
-pub fn run(threads: NonZeroUsize, exact: &[(u32, u32)], fast: &[(u32, u32)]) -> Vec<Timing> {
+pub fn run(
+    threads: NonZeroUsize,
+    exact: &[(u32, u32)],
+    fast: &[(u32, u32)],
+    multiband: &[(u32, u32)],
+) -> Vec<Timing> {
     let mut out = vec![];
     for &(n, nf) in exact {
         let (lc, frequencies) = (curve(n), grid(nf));
@@ -97,6 +126,21 @@ pub fn run(threads: NonZeroUsize, exact: &[(u32, u32)], fast: &[(u32, u32)]) -> 
             out.push((format!("fast {n} x {nf} {tolerance:e}"), s));
         }
     }
+    for &(n, nf) in multiband {
+        let (curves, frequencies) = (bands(n), grid(nf));
+        for (name, model) in [
+            ("shared", BandModel::Shared),
+            ("independent", BandModel::Independent),
+        ] {
+            for t in [NonZeroUsize::MIN, threads] {
+                let mb = Multiband::new(&curves, Mean::Floating, model)
+                    .expect("valid")
+                    .with_threads(t);
+                let s = best(3, 1, || mb.power(&frequencies, Normalization::Standard));
+                out.push((format!("multiband {name} {n} x {nf} {t}"), s));
+            }
+        }
+    }
     out
 }
 
@@ -108,8 +152,9 @@ fn size(n: u32, nf: u32) -> String {
     format!("{} x {}", thousands(f64::from(n)), thousands(f64::from(nf)))
 }
 
-/// The README's two tables: the exact method against astropy's slow and
-/// cython ones, then the fast method against astropy's fast one.
+/// The README's three tables: the exact method against astropy's slow and
+/// cython ones, the fast method against astropy's fast one, and the
+/// multiband periodogram against astropy's flexible one.
 #[must_use]
 pub fn report(timings: &[Timing], references: &[Reference], threads: NonZeroUsize) -> String {
     let astropy = package(references, "astropy");
@@ -147,6 +192,27 @@ pub fn report(timings: &[Timing], references: &[Reference], threads: NonZeroUsiz
             theirs(format!("fast {n} x {nf}")),
         )
         .expect("a string");
+    }
+    write!(
+        out,
+        "\nThe multiband periodogram, three bands, against {astropy}'s flexible method \
+         (`nterms_base=1, nterms_band=0` for shared, `0, 1` for independent):\n\n\
+         | Points per band x frequencies | Model | 1 thread | {threads} threads | {astropy} |\n\
+         |---|---|--:|--:|--:|\n"
+    )
+    .expect("a string");
+    for (n, nf) in MULTIBAND {
+        for name in ["shared", "independent"] {
+            writeln!(
+                out,
+                "| 3 x {} | {name} | {} | {} | {} |",
+                size(n, nf),
+                ours(timings, &format!("multiband {name} {n} x {nf} 1")),
+                ours(timings, &format!("multiband {name} {n} x {nf} {threads}")),
+                theirs(format!("multiband {name} {n} x {nf}")),
+            )
+            .expect("a string");
+        }
     }
     out
 }
