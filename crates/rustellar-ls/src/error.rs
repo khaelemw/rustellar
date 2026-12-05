@@ -50,6 +50,9 @@ pub enum LsError {
     },
     /// A multiband periodogram was given no bands.
     NoBands,
+    /// Baluev's and Davies's bounds are for one sinusoid, not each band's
+    /// own ([`BandModel::Independent`](crate::BandModel::Independent)).
+    OneSinusoidOnly,
 }
 
 impl fmt::Display for LsError {
@@ -72,6 +75,10 @@ impl fmt::Display for LsError {
             Self::NotProbability => write!(f, "the probability must be above 0 and below 1"),
             Self::TooFewPoints { needed } => write!(f, "at least {needed} points are needed"),
             Self::NoBands => write!(f, "at least one band is needed"),
+            Self::OneSinusoidOnly => write!(
+                f,
+                "the Baluev and Davies methods are for one sinusoid: use Naive or Single with independent bands"
+            ),
         }
     }
 }

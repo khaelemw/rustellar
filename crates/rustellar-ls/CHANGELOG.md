@@ -17,6 +17,11 @@ All notable changes to this crate are recorded here. The format follows
 - `Multiband::power_fast`: the multiband power on an even grid, every
   power within a tolerance, from each band's non-uniform FFTs, exact
   wherever the error bound fails (both band models).
+- `Multiband::false_alarm_probability` and `false_alarm_level`: for the
+  shared sinusoid Baluev (2008) with each band's offset in the reference
+  fit; for independent sinusoids the exact single-frequency probability
+  (a beta tail with integer first parameter, a finite sum) and the naive
+  count. `LsError::OneSinusoidOnly`.
 
 ### Changed
 
