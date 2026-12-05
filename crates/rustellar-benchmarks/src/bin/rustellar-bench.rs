@@ -56,7 +56,9 @@ Speed wants a quiet machine. The references' times were recorded on an
 AMD Ryzen 7 5700G; on another processor compare the ratios only.";
 
 /// The crates in the workspace order.
-const CRATES: [&str; 8] = ["model", "detrend", "bls", "tls", "ls", "fit", "vet", "mcmc"];
+const CRATES: [&str; 9] = [
+    "model", "detrend", "bls", "tls", "ls", "fit", "vet", "mcmc", "orbit",
+];
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);

@@ -13,6 +13,7 @@ pub mod fit;
 pub mod ls;
 pub mod mcmc;
 pub mod model;
+pub mod orbit;
 pub mod tls;
 pub mod vet;
 

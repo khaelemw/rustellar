@@ -1,7 +1,7 @@
 [package]
 name = "rustellar"
 description = "Exoplanet and astronomy time-series tools in pure Rust; enable the parts you need as features"
-version.workspace = true
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -16,7 +16,7 @@ exclude = ["/tests/"]
 # build compiles only what it uses. rustellar-core is always included.
 [features]
 default = []
-full = ["bls", "detrend", "fit", "ls", "mcmc", "model", "tls", "vet"]
+full = ["bls", "detrend", "fit", "ls", "mcmc", "model", "orbit", "tls", "vet"]
 # With `vet`, each search also brings its conversion into a vet candidate.
 bls = ["dep:rustellar-bls", "rustellar-vet?/bls"]
 detrend = ["dep:rustellar-detrend"]
@@ -24,6 +24,7 @@ fit = ["dep:rustellar-fit"]
 ls = ["dep:rustellar-ls"]
 mcmc = ["dep:rustellar-mcmc"]
 model = ["dep:rustellar-model"]
+orbit = ["dep:rustellar-orbit"]
 tls = ["dep:rustellar-tls", "rustellar-vet?/tls"]
 vet = ["dep:rustellar-vet"]
 # The searches on an NVIDIA GPU, for whichever of `bls` and `tls` is on: needs
@@ -39,6 +40,7 @@ rustellar-fit = { workspace = true, optional = true }
 rustellar-ls = { workspace = true, optional = true }
 rustellar-mcmc = { workspace = true, optional = true }
 rustellar-model = { workspace = true, optional = true }
+rustellar-orbit = { workspace = true, optional = true }
 rustellar-tls = { workspace = true, optional = true }
 rustellar-vet = { workspace = true, optional = true }
 

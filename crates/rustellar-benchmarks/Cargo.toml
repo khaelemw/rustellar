@@ -20,5 +20,6 @@ rustellar-fit.workspace = true
 rustellar-ls.workspace = true
 rustellar-mcmc.workspace = true
 rustellar-model.workspace = true
+rustellar-orbit.workspace = true
 rustellar-tls.workspace = true
 rustellar-vet.workspace = true

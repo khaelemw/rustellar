@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "rustellar"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustellar-bls",
  "rustellar-core",
@@ -376,6 +376,7 @@ dependencies = [
  "rustellar-ls",
  "rustellar-mcmc",
  "rustellar-model",
+ "rustellar-orbit",
  "rustellar-tls",
  "rustellar-vet",
 ]
@@ -391,6 +392,7 @@ dependencies = [
  "rustellar-ls",
  "rustellar-mcmc",
  "rustellar-model",
+ "rustellar-orbit",
  "rustellar-tls",
  "rustellar-vet",
 ]
@@ -454,6 +456,13 @@ dependencies = [
  "criterion",
  "rstest",
  "rustellar-core",
+]
+
+[[package]]
+name = "rustellar-orbit"
+version = "0.1.0"
+dependencies = [
+ "criterion",
 ]
 
 [[package]]
