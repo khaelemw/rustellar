@@ -392,7 +392,7 @@ pub(crate) fn normalize(fit: Fit, normalization: Normalization, chi2_ref: f64, s
 /// The reduction in chi-squared at one frequency and the chi-squared left:
 /// each the more accurate where the other is the difference of two close
 /// numbers.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Fit {
     pub(crate) reduction: f64,
     pub(crate) chi2: f64,

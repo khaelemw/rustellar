@@ -446,3 +446,147 @@ fn errors() {
     );
     assert_eq!(LsError::NoBands.to_string(), "at least one band is needed");
 }
+
+#[test]
+fn fast_within_its_tolerance_of_forty_digits() {
+    let cases = cases();
+    println!("fast method, max error (standard), floating mean:");
+    for ((case, mean_name, model_name), (f0, df, rows)) in rows() {
+        let mb = Multiband::new(&cases[&case], mean(&mean_name), model(&model_name)).unwrap();
+        let grid = Frequencies::uniform(f0, df, rows.len()).unwrap();
+        let peak = rows
+            .iter()
+            .map(|r| exact(r, Normalization::Standard))
+            .fold(0.0, f64::max);
+        for tolerance in [1e-4, 1e-8, 1e-12] {
+            let mut worst = 0.0_f64;
+            for normalization in [Normalization::Standard, Normalization::Psd] {
+                let p = mb.power_fast(&grid, normalization, tolerance).unwrap();
+                // The tolerance is on the standard power; the PSD's is the
+                // same times half the reference chi-squared.
+                let scale = match normalization {
+                    Normalization::Psd => 0.5 * rows[0].chi2_ref,
+                    _ => 1.0,
+                };
+                for (k, row) in rows.iter().enumerate() {
+                    let (got, want) = (p.power()[k], exact(row, normalization));
+                    if normalization == Normalization::Standard {
+                        worst = worst.max((got - want).abs());
+                    }
+                    assert!(
+                        (got - want).abs()
+                            <= tolerance * scale + allowed(row, normalization, want, peak * scale),
+                        "{case} {mean_name} {model_name} {tolerance:e} {k}: {got:e} {want:e}"
+                    );
+                }
+            }
+            if mean_name == "floating" {
+                println!("  {case:>8} {model_name:<12} tolerance {tolerance:e}: {worst:.0e}");
+            }
+        }
+    }
+}
+
+#[test]
+fn fast_every_mean_and_normalization_against_exact() {
+    let bands = [
+        curve(11, 700, 0.0, 80.0, 3e-3, 0.2),
+        curve(12, 500, 3.0, 70.0, 2e-3, 1.1),
+        // A band of one point: it adds nothing about its own offset.
+        curve(13, 1, 10.0, 1.0, 2e-3, 0.0),
+    ];
+    let grid = Frequencies::uniform(0.002, 0.0011, 4001).unwrap();
+    for model in [BandModel::Shared, BandModel::Independent] {
+        for mean in [Mean::Floating, Mean::Subtracted, Mean::Zero] {
+            let mb = Multiband::new(&bands, mean, model).unwrap();
+            for tolerance in [1e-3, 1e-7, 1e-11] {
+                for n in NORMALIZATIONS {
+                    let fast = mb.power_fast(&grid, n, tolerance).unwrap();
+                    let exact = mb.power(&grid, n);
+                    assert_eq!(fast.frequencies(), exact.frequencies());
+                    assert_eq!(fast.normalization(), n);
+                    let top = exact.power().iter().copied().fold(0.0, f64::max);
+                    // Standard within the tolerance; the others scaled by
+                    // their own size.
+                    let limit = match n {
+                        Normalization::Standard => tolerance,
+                        _ => 1e3 * tolerance * top.max(1.0),
+                    };
+                    for (a, b) in fast.power().iter().zip(exact.power()) {
+                        assert!(
+                            (a - b).abs() <= limit,
+                            "{model:?} {mean:?} {tolerance:e} {n:?}: {a:e} {b:e}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fast_errors_strict_tolerances_and_threads() {
+    let bands = [
+        curve(21, 300, 0.0, 40.0, 3e-3, 0.4),
+        curve(22, 200, 1.0, 45.0, 2e-3, 0.7),
+    ];
+    let s = Normalization::Standard;
+    let grid = Frequencies::uniform(0.05, 0.003, 2000).unwrap();
+    for model in [BandModel::Shared, BandModel::Independent] {
+        let mb = Multiband::new(&bands, Mean::Floating, model).unwrap();
+        for (tolerance, error) in [
+            (f64::NAN, LsError::NonFinite { name: "tolerance" }),
+            (f64::INFINITY, LsError::NonFinite { name: "tolerance" }),
+            (0.0, LsError::NotPositive { name: "tolerance" }),
+            (-1e-6, LsError::NotPositive { name: "tolerance" }),
+        ] {
+            assert_eq!(mb.power_fast(&grid, s, tolerance).unwrap_err(), error);
+        }
+        let listed = Frequencies::from_per_day(&[0.1, 0.2, 0.4]).unwrap();
+        assert_eq!(
+            mb.power_fast(&listed, s, 1e-6).unwrap_err(),
+            LsError::NotUniform
+        );
+        // Below the transforms' reach: every power exact, bit for bit.
+        assert_eq!(
+            mb.power_fast(&grid, s, 1e-17).unwrap().power(),
+            mb.power(&grid, s).power()
+        );
+        // The lowest frequencies, where the terms nearly coincide.
+        let low = Frequencies::uniform(1e-9, 1e-4, 200).unwrap();
+        let (fast, exact) = (mb.power_fast(&low, s, 1e-9).unwrap(), mb.power(&low, s));
+        for (a, b) in fast.power().iter().zip(exact.power()) {
+            assert!((a - b).abs() <= 1e-9, "{model:?}: {a:e} {b:e}");
+        }
+        // One frequency, and the same on any number of threads.
+        let one = Frequencies::uniform(0.83, 0.01, 1).unwrap();
+        let (a, b) = (mb.power_fast(&one, s, 1e-8).unwrap(), mb.power(&one, s));
+        assert!((a.power()[0] - b.power()[0]).abs() <= 1e-8);
+        let all = mb.power_fast(&grid, s, 1e-8).unwrap();
+        for threads in [1, 3, 64] {
+            let some = mb
+                .clone()
+                .with_threads(NonZeroUsize::new(threads).unwrap())
+                .power_fast(&grid, s, 1e-8)
+                .unwrap();
+            assert_eq!(some.power(), all.power(), "{model:?} {threads}");
+        }
+    }
+}
+
+#[test]
+fn fast_one_band_is_the_single_band_fast_periodogram() {
+    let lc = curve(31, 600, 0.0, 50.0, 3e-3, 0.3);
+    let grid = Frequencies::uniform(0.01, 0.002, 3000).unwrap();
+    let single = LombScargle::new(&lc, Mean::Floating)
+        .unwrap()
+        .power_fast(&grid, Normalization::Standard, 1e-9)
+        .unwrap();
+    for model in [BandModel::Shared, BandModel::Independent] {
+        let mb = Multiband::new(std::slice::from_ref(&lc), Mean::Floating, model).unwrap();
+        let p = mb.power_fast(&grid, Normalization::Standard, 1e-9).unwrap();
+        for (a, b) in p.power().iter().zip(single.power()) {
+            assert!((a - b).abs() <= 1e-15, "{model:?}: {a:e} {b:e}");
+        }
+    }
+}

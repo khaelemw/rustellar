@@ -57,7 +57,8 @@ particular instrument.
 - `Multiband`: one periodogram over several bands of one star (VanderPlas
   & Ivezić 2015), each band with its own offset, and either one sinusoid
   for every band or each band its own (`BandModel`); its power, peaks and
-  each band's sinusoid, exactly.
+  each band's sinusoid, exactly, and its power on an even grid within a
+  tolerance (`Multiband::power_fast`).
 
 ## Accuracy
 
@@ -243,6 +244,27 @@ meaningless. The peaks are refined to within 4e-13 of 1 / T of the
 cosine, sine and standard errors within 4e-14. With one band, the
 multiband periodogram is the single-band one, bit for bit.
 
+`Multiband::power_fast` takes each band's sums from its own non-uniform
+FFTs, as `LombScargle::power_fast` does for one band. For the shared
+sinusoid the bands' sums and their error bounds add; for independent ones
+each band is held to an equal share of the tolerance and fitted exactly
+on its own where it is not. Against the same 40-digit powers, the largest
+error in either model (floating mean, standard normalisation):
+
+| Case | tolerance 1e-4 | 1e-8 | 1e-12 |
+|---|--:|--:|--:|
+| Sparse, three bands | 2e-7 | 5e-11 | 4e-13 |
+| BJD-sized times | 2e-8 | 2e-12 | 1e-15 |
+| Out of phase | 8e-8 | 7e-12 | 1e-15 |
+| Awkward bands | 9e-8 | 1e-11 | 1e-15 |
+| Three to five points | 1e-6 | 7e-11 | 2e-14 |
+
+Every mean is within the tolerance at every frequency. astropy's
+multiband `fast` method adds the bands' fast periodograms with independent
+sinusoids only, and weights each band by the sum of its squared powers
+rather than its chi-squared, so its power is not the multiband
+least-squares power (0.04 off at a peak of 0.97 on three unequal bands).
+
 ```rust
 use rustellar_ls::{BandModel, Frequencies, LightCurve, Mean, Multiband, Normalization};
 
@@ -312,6 +334,20 @@ independent):
 
 It costs the same per point and frequency as one band. astropy builds and
 solves the whole design matrix at each frequency.
+
+The multiband fast method on 16 threads, against astropy's multiband fast
+method (`sb_method="fast"`; independent sinusoids only, and not the same
+power, see Multiband):
+
+| Points per band x frequencies | Model | tolerance 1e-6 | tolerance 1e-12 | astropy 7.2.0 |
+|---|---|--:|--:|--:|
+| 3 x 1,000 x 100,000 | shared | 91 ms | 92 ms | 0.22 s |
+| 3 x 1,000 x 100,000 | independent | 96 ms | 91 ms | 0.22 s |
+| 3 x 100,000 x 1,000,000 | shared | 0.73 s | 0.74 s | 4.3 s |
+| 3 x 100,000 x 1,000,000 | independent | 0.78 s | 0.79 s | 4.3 s |
+
+Each band has its own transforms, so it costs about the bands' number of
+single-band fast periodograms on the same grid.
 
 ## License
 
