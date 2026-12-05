@@ -6,7 +6,7 @@ All notable changes to this crate are recorded here. The format follows
 
 ## 0.1.0 - Unreleased
 
-Initial release: Kepler's equation, and radial-velocity orbits.
+Initial release: Kepler's equation, radial-velocity orbits and fits, and The Joker.
 
 ### Added
 
@@ -20,3 +20,6 @@ Initial release: Kepler's equation, and radial-velocity orbits.
   fitted to radial velocities from several datasets, with offsets, jitter
   (maximum likelihood) and a trend; variable projection, analytic
   derivatives and the covariance.
+- `Joker`, `JokerPrior`, `PriorSample`, `JokerSample`, `JokerSamples`: The
+  Joker's rejection sampling of sparse radial-velocity posteriors, with
+  the linear parameters marginalised.

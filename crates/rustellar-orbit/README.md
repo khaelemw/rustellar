@@ -2,8 +2,8 @@
 
 Keplerian orbits in pure Rust: Kepler's equation solved to full double
 precision, radial-velocity orbits without the textbook formula's
-cancellation, and least-squares fits of orbits to radial velocities from
-several instruments.
+cancellation, least-squares fits of orbits to radial velocities from
+several instruments, and The Joker's posteriors for sparse data.
 
 Part of [rustellar](https://github.com/khaelemw/rustellar). Use it on its own, or through the
 `rustellar` crate with the `orbit` feature.
@@ -69,6 +69,19 @@ and faster than the common solvers.
   - `RvResult`: the fit, the covariance `(J^T J)^-1` and each jitter's
     Fisher error; the errors of `e`, `w` and the time of periastron
     propagated from them; the log-likelihood and the residuals.
+
+- `Joker`: The Joker (Price-Whelan et al. 2017, 2020), the posterior of
+  an orbit from a few velocities however multimodal: prior samples of the
+  period (log-uniform), eccentricity (beta, Kipping 2013's by default),
+  `w` and the mean anomaly at a reference time (uniform), and the jitter
+  (fixed or log-normal), each scored by its likelihood with `K`, the
+  offsets and an optional trend integrated out under Gaussian priors
+  (`JokerPrior`; `K`'s scaled with `P^(-1/3) / sqrt(1 - e^2)`), kept with
+  probability its likelihood over the best, and given linear parameters
+  drawn from their conditional posterior. Each marginal likelihood costs
+  `O(n L^2)`, from the QR of the whitened, prior-scaled design matrix on
+  the identity, with no cancellation; on threads, the same for a seed on
+  any number.
 
 ```rust
 use rustellar_orbit::Kepler;
@@ -144,6 +157,28 @@ The standard errors are within 1.2e-7 of the exact covariance's. The
 log-likelihoods match the exact ones to 1e-12; scipy's fall short by up to
 5.9e-10.
 
+### The Joker
+
+The marginal log-likelihood of 5,400 samples over three cases (10
+velocities; 12 with a trend; 9 and 6 from two instruments), half from the
+prior and half near the truth, some with jitter, against its exact value
+(mpmath, 40 digits, the dense `-(r^T B^-1 r + ln det 2 pi B) / 2`;
+`tests/joker.rs`), as relative errors. thejoker 1.3.1 ran the same samples
+(the two-instrument case has no thejoker column: it puts the second
+offset relative to the first, a different prior):
+
+| Case | this crate | thejoker, no jitter | thejoker, jitter |
+|---|--:|--:|--:|
+| single | 6.1e-14 | 5.4e-12 | 21 |
+| trend | 4.4e-14 | 4.8e-12 | 4.8 |
+| two datasets | 1.0e-13 | - | - |
+
+thejoker 1.3.1 ignores the jitter in its likelihood (it computes the
+inflated inverse variances, then uses the original ones), so with jitter
+its values are those without. Rejection sampling here keeps samples in
+proportion to their likelihood (the kept samples' mean `ln P` agrees with
+the likelihood-weighted prior's to 1.9 standard errors over 1,510 kept).
+
 ## Speed
 
 One thread, on an AMD Ryzen 7 5700G, Rust 1.99, Python 3.12 (numpy 2.4):
@@ -179,13 +214,24 @@ computed outside its timing):
 | jitter | 1.95 ms | 171.08 ms |
 | sparse jitter | 0.35 ms | 38.77 ms |
 
+The Joker's marginal likelihood, per prior sample, over 65,536 from the
+prior, one thread (thejoker: `marginal_ln_likelihood`, in memory):
+
+| Case | rustellar-orbit | thejoker 1.3.1 |
+|---|--:|--:|
+| single (10 velocities) | 1,693 ns | 6,836 ns |
+| trend (12 velocities) | 2,029 ns | 14,075 ns |
+
 ## References
 
 - Brandt, T. D., et al. 2021, AJ, 162, 186 (orvara; tabulated starters)
+- Kipping, D. M. 2013, MNRAS, 434, L51
 - Golub, G. H., & Pereyra, V. 1973, SIAM J. Numer. Anal., 10, 413
 - Kaufman, L. 1975, BIT, 15, 49
 - Markley, F. L. 1995, Celest. Mech. Dyn. Astron., 63, 101
 - More, J. J. 1978, in Numerical Analysis, LNM 630, 105
+- Price-Whelan, A. M., et al. 2017, ApJ, 837, 20 (The Joker)
+- Price-Whelan, A. M., et al. 2020, ApJ, 895, 2
 - Raposo-Pulido, V., & Pelaez, J. 2017, MNRAS, 467, 1702
 
 ## License

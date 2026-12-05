@@ -329,6 +329,11 @@ impl Householder {
         Some(x)
     }
 
+    /// `R`'s `k`-th diagonal entry.
+    pub(crate) fn diagonal(&self, k: usize) -> f64 {
+        self.diagonal[k]
+    }
+
     /// `x <- (I - Q_1 Q_1^T) x`: `x` less its projection on `A`'s columns.
     pub(crate) fn project_out(&self, x: &mut [f64]) {
         self.apply_transpose(x);

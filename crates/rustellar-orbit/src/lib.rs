@@ -14,6 +14,9 @@
 //! - [`RvFit`]: orbits fitted to radial velocities from one or more
 //!   datasets, each with its own offset and optionally jitter, and an
 //!   optional linear trend; [`RvResult`] holds the fit and its covariance.
+//! - [`Joker`]: The Joker (Price-Whelan et al. 2017): the posterior of an
+//!   orbit from a few velocities, however multimodal, by rejection sampling
+//!   with `K`, the offsets and a trend marginalised under [`JokerPrior`].
 //!
 //! Angles are in radians. Nothing here is tied to an instrument or a
 //! catalogue.
@@ -34,15 +37,18 @@
 //! ```
 
 mod error;
+mod joker;
 mod kepler;
 mod lm;
 mod orbit;
+mod rng;
 mod rv;
 
 #[cfg(test)]
 mod tests;
 
 pub use error::OrbitError;
+pub use joker::{Joker, JokerPrior, JokerSample, JokerSamples, PriorSample};
 pub use kepler::{Anomalies, Kepler};
 pub use orbit::Orbit;
 pub use rv::{RvData, RvFit, RvParameter, RvResult, Termination};
