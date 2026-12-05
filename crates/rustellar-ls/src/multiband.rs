@@ -93,7 +93,7 @@ pub struct Multiband {
     scale: f64,
     /// The reference chi-squared of all the bands, in scaled weights.
     chi2_ref: f64,
-    points: usize,
+    pub(crate) points: usize,
     threads: NonZeroUsize,
 }
 

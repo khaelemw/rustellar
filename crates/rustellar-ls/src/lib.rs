@@ -28,7 +28,8 @@
 //!   sinusoid for all or each its own ([`BandModel`]), each band with its
 //!   own offset; its power, peaks and each band's sinusoid, exactly, and
 //!   its power on an even grid within a tolerance
-//!   ([`Multiband::power_fast`]).
+//!   ([`Multiband::power_fast`]), and its false-alarm probabilities
+//!   ([`Multiband::false_alarm_probability`]).
 //!
 //! # Examples
 //!
