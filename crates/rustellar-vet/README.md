@@ -192,9 +192,16 @@ that is 2e-5 per day, so the period is 1.4e-4 days off, within what three
 observed transits can pin down. `search_period` on the best row then
 works at the light curve's own precision.
 
-## Against LEO-Vetter and exovetter
+## How it compares
 
-This crate, LEO-Vetter 1.2.0 and exovetter 0.0.16 were run on the same
+Against LEO-Vetter 1.2.0 and exovetter 0.0.16, the Python vetting
+packages, on the same light curves. Each package has its own column,
+named in full. The alias table's accuracy is in
+[Pointing back to the true period](#pointing-back-to-the-true-period).
+
+### Against LEO-Vetter and exovetter
+
+rustellar-vet, LEO-Vetter 1.2.0 and exovetter 0.0.16 were run on the same
 620 simulated light curves (27 days at 2 minutes, a 3-day period, a
 0.1-day box transit, noise of 1e-3 per point). The planets have a 3e-3
 transit. One set of binaries alternates eclipses of 3e-3 and 2.7e-3 (3.8
@@ -202,27 +209,32 @@ standard errors apart); another has a 1e-3 secondary eclipse at half the
 period and ellipsoidal variation of 2e-4. One set of planets has red
 noise as large as the white, and one has gaps. The test
 `tests/references.rs` builds the same curves and checks every number
-below.
+below. **Expected** is the right answer for each check (the injected
+value, or what pure noise gives); the value closest to it is in **bold**,
+and a blank means the package has no such output.
 
-| | rustellar-vet | LEO-Vetter 1.2.0 | exovetter 0.0.16 |
-|---|---|---|---|
-| Odd-even, 200 planets: mean absolute significance (0.80) | 0.80 | 0.80 | 0.056 |
-| Odd-even, 200 planets: spread of the significance (1) | 1.03 | 1.02 | |
-| Odd-even, 100 binaries: mean significance | -3.81 | -3.66 | 0.21 (unsigned) |
-| Secondary, 100 binaries: found at half the period | 100 | 100 | 100 |
-| Secondary: mean significance (31 in white noise) | 30.4 | 14.0 | -7,469 |
-| Ellipsoidal amplitude, 100 binaries (2e-4) | 1.99e-4 | 2.83e-4 | 2.77e-4 |
-| Ellipsoidal above 3 sigma, 200 planets (1.1%: 2.2) | 2 | 8 | 4 |
-| Depth scatter over its stated error, white noise (1) | 1.00 | 1.03 | |
-| Depth scatter over its stated error, red noise (1) | 1.03 | 1.05 | |
-| Transits with data, 20 curves with gaps | equal | equal | |
+| Check | Expected | rustellar-vet | LEO-Vetter 1.2.0 | exovetter 0.0.16 |
+|---|--:|--:|--:|--:|
+| Odd-even, 200 planets: mean absolute significance | 0.80 | **0.80** | **0.80** | 0.056 |
+| Odd-even, 200 planets: spread of the significance | 1 | 1.03 | **1.02** | |
+| Odd-even, 100 binaries: mean significance | ±3.8 | **-3.81** | -3.66 | 0.21 (unsigned) |
+| Secondary, 100 binaries: found at half the period | 100 | 100 | 100 | 100 |
+| Secondary: mean significance | 31 | **30.4** | 14.0 | -7,469 |
+| Ellipsoidal amplitude, 100 binaries | 2e-4 | **1.99e-4** | 2.83e-4 | 2.77e-4 |
+| Ellipsoidal above 3 sigma, 200 planets | 2.2 (1.1%) | **2** | 8 | 4 |
+| Depth scatter over its stated error, white noise | 1 | **1.00** | 1.03 | |
+| Depth scatter over its stated error, red noise | 1 | **1.03** | 1.05 | |
+| Transits with data, 20 curves with gaps | | equal | equal | |
 
-LEO-Vetter's odd-even test and depth errors are as well calibrated as this
-crate's. Its secondary significance treats the binary's ellipsoidal
+All three find every secondary eclipse. The secondary's expected
+significance, 31, is its value in white noise.
+
+LEO-Vetter's odd-even test and depth errors are as well calibrated as
+rustellar-vet's. Its secondary significance treats the binary's ellipsoidal
 variation as red noise, which halves it compared with the white-noise
 value. Both packages' sinusoid fits (SWEET) mask only the primary
 eclipse, so the secondary pulls their ellipsoidal amplitude 40% too high;
-this crate masks both eclipses. exovetter uses the scatter of single
+rustellar-vet masks both eclipses. exovetter uses the scatter of single
 points as the odd-even error instead of the error on the depth, so its
 significance is too small by roughly the square root of the number of
 points in a transit. Its ModShift significances are also not in standard
@@ -230,13 +242,15 @@ errors, because it convolves each bin's summed flux rather than its mean.
 Neither package has an equivalent of the upper limits, the scan's spread
 or the equal-depth test.
 
-## Speed
+### Speed
 
-Milliseconds on one thread of an AMD Ryzen 7 5700G, for a 3.7-day planet
-in a TESS sector at 2-minute cadence (19,440 points) and in four years of
-Kepler long cadence (70,128 points), with the default limb-darkened shape
-and with a box. `cargo validate speed vet` reruns this table, and
-`cargo bench -p rustellar-vet` runs the timings alone.
+No other package runs these steps the same way, so there is no reference
+column. Milliseconds (lower is better) on one thread of an AMD Ryzen 7
+5700G, for a 3.7-day planet in a TESS sector at 2-minute cadence (19,440
+points) and in four years of Kepler long cadence (70,128 points), with the
+default limb-darkened shape and with a box. `cargo validate speed vet`
+reruns this table, and `cargo bench -p rustellar-vet` runs the timings
+alone.
 
 | Step | TESS, limb-darkened | TESS, box | Kepler, limb-darkened | Kepler, box |
 |---|---|---|---|---|
@@ -245,7 +259,7 @@ and with a box. `cargo validate speed vet` reruns this table, and
 | `evidence` | 0.55 | 0.52 | 3.1 | 3.0 |
 | `signal_to_noise` | 0.87 | 0.85 | 6.1 | 5.9 |
 | `aliases` (seven ratios) | 15 | 13 | 85 | 81 |
-| `sampling_aliases` | 160 | 5.8 | 1,300 | 630 |
+| `sampling_aliases` | 160 | 5.6 | 1,300 | 630 |
 | `secondary` | 0.75 | | 4.9 | |
 
 `sampling_aliases` refines the candidate as each alias is, and scans the
@@ -256,9 +270,9 @@ alias rows to fit.
 
 The limb-darkened `refine` scores each of its 5,043 trials using only the
 points inside that trial's transit, so its time doesn't grow with the
-number of out-of-transit points. `refine_with_threads` shares those
-trials among threads: on 16 threads it takes 16 ms on TESS and 55 ms on
-Kepler, about ten times faster than on one. There is no GPU version: nearly all
+number of out-of-transit points. `refine_with_threads` shares those trials
+among threads: on 16 threads it takes 16 ms on TESS and 55 ms on Kepler,
+about ten times faster than on one. There is no GPU version: nearly all
 the time goes on the limb-darkened flux's sines, cosines and square roots,
 which a GPU rounds differently, and a consumer GPU is slower than the CPU
 in double precision.

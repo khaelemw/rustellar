@@ -47,15 +47,18 @@ rustellar-core = "0.1"
 Every constructor returns an error (`LightCurveError`, `TimeError`,
 `GridError`) instead of panicking.
 
-## Accuracy
+## How it compares
+
+Against transitleastsquares 1.32's period grid and astropy 7.2's time
+scales, and against exact values (40 digits in mpmath).
 
 `OfirPeriod` gives the same periods as the grids computed in Python with
 transitleastsquares 1.32's formula and constants, to within 1e-14
 relative. The last bits differ because each platform's maths library
 rounds the cube root differently. Where transitleastsquares quietly
 changes a setting (clamping the star's radius or mass, or falling back to
-a Sun-like star when the grid would have fewer than 100 periods), this
-crate returns the grid it was asked for, or an error.
+a Sun-like star when the grid would have fewer than 100 periods),
+rustellar-core returns the grid it was asked for, or an error.
 
 Every TCB to TDB conversion and its inverse is the exact value rounded
 once: 2,400 times, from four zero points and dates from 1968 to 2050,

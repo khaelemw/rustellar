@@ -60,7 +60,15 @@ For many parameter sets on the same times, as in a fit, use `TransitModel`,
 which does no allocation per call. Add an `Exposure` to average over each
 measurement's integration time.
 
-## Accuracy
+## How it compares
+
+Against exact values (60-digit evaluations and adaptive quadrature) and
+against batman 2.5.1, PyTransit 2.6.18 and exoplanet-core 0.4.0. Each
+package has its own row, named in full. Every table gives errors or
+times, so lower is better, and the best value in each column is in
+**bold**.
+
+### Accuracy
 
 The flux is checked against exact values at 36,742 points: 60-digit
 evaluations of Mandel & Agol's closed forms, which are a different
@@ -70,8 +78,8 @@ integration. There are 32,768 random points over the whole valid range, and
 points sit 1 to 10 rounding steps from each line and up to 0.1 away, with
 separations down to the smallest double.
 
-| Radius ratio k | Worst difference from exact |
-|---|---|
+| Radius ratio k | rustellar-model, worst difference from exact |
+|---|--:|
 | 1e-6 to 1 | 6.7e-16 |
 | 1 to 10 | 1.2e-15 |
 | 10 to 100 | 1.4e-14 |
@@ -82,12 +90,13 @@ Above k = 1 the error grows in proportion to k, at about 1.5e-16 k.
 
 The other packages are compared at 1,932 points, each a (k, z, u1, u2), with
 many on and near the case lines. The differences are from an exact flux by
-adaptive quadrature, good to about 5e-12. At the point where this crate
-differs most from it, its value equals the 60-digit one to the last digit:
+adaptive quadrature, good to about 5e-12. At the point where
+rustellar-model differs most from it, its value equals the 60-digit one to
+the last digit:
 
-| | Worst difference | Points off by more than 1 ppm |
-|---|---|---|
-| rustellar-model | 5.0e-12 (the quadrature's own error) | 0 |
+| Package | Worst difference | Points off by more than 1 ppm |
+|---|---|--:|
+| rustellar-model | **5.0e-12** (the quadrature's own error) | **0** |
 | exoplanet-core 0.4.0 | 0.73 (one point just below z = k) | 1 |
 | batman 2.5.1 | 0.73 (on z = 1 − k for k > 0.5) | 49 |
 | PyTransit 2.6.18 | 0.10, and NaN at 12 points (all on z = 1 − k) | 15 |
@@ -106,32 +115,39 @@ separations within 6 rounding steps of a/R*, contact times within 1e-11 days,
 and the flux within 2.5e-8 of batman 2.5.1's, which is batman's own
 tolerance. Every one of these comparisons runs in the test suite.
 
-## Speed
+### Speed
 
-The setup for these timings:
+Time per light curve (lower is better). The setup for these timings:
 
 - one thread, on an AMD Ryzen 7 5700G desktop CPU, Rust 1.99, numpy 2.4;
 - the hot Jupiter of the quick start, with u = (0.4, 0.25);
 - times spread evenly over ±0.1 days around mid-transit, so about half are
   in transit.
 
-`cargo validate speed model` reruns this crate's timings and prints them
-beside the other packages' recorded times. `cargo bench -p
+`cargo validate speed model` reruns rustellar-model's timings and prints
+them beside the other packages' recorded times. `cargo bench -p
 rustellar-model` runs the Rust timings alone.
 
-| | 100 times | 1,000 | 10,000 | 100,000 |
+Light curves from the times (the orbit, then the flux):
+
+| Package | 100 times | 1,000 times | 10,000 times | 100,000 times |
 |---|--:|--:|--:|--:|
-| rustellar-model | 4.1 µs | 42 µs | 0.41 ms | 4.1 ms |
+| rustellar-model | **4.1 µs** | **42 µs** | **0.41 ms** | **4.1 ms** |
 | batman 2.5.1 | 7.5 µs | 65 µs | 0.63 ms | 6.4 ms |
 | PyTransit 2.6.18 | 8.7 µs | 50 µs | 0.46 ms | 4.6 ms |
-| rustellar-model, flux only (no orbit) | 3.0 µs | 30 µs | 0.30 ms | 3.0 ms |
-| exoplanet-core 0.4.0, flux only (no orbit) | 18 µs | 48 µs | 0.34 ms | 3.9 ms |
+
+The flux alone, from the sky separations (no orbit):
+
+| Package | 100 points | 1,000 points | 10,000 points | 100,000 points |
+|---|--:|--:|--:|--:|
+| rustellar-model | **3.0 µs** | **30 µs** | **0.30 ms** | **3.0 ms** |
+| exoplanet-core 0.4.0 | 18 µs | 48 µs | 0.34 ms | 3.9 ms |
 
 Kepler long cadence (29.4 min), 1,000 times:
 
-| Samples per exposure | 5 | 15 | 30 |
+| Package | 5 samples per exposure | 15 samples | 30 samples |
 |---|--:|--:|--:|
-| rustellar-model | 0.18 ms | 0.50 ms | 0.98 ms |
+| rustellar-model | **0.18 ms** | **0.50 ms** | **0.98 ms** |
 | batman 2.5.1 | 0.33 ms | 0.98 ms | 2.0 ms |
 | PyTransit 2.6.18 | 0.20 ms | 0.59 ms | 1.2 ms |
 
@@ -143,12 +159,12 @@ A single flux in transit takes 42 ns with the planet fully on the disk and
 - **batman and PyTransit** use polynomial approximations good to about 1e-8.
 - **exoplanet-core** uses the same formulation at full precision.
 
-This crate is the fastest at every size. Its light curves are 1.12 to 2.1
-times as fast as PyTransit's, and its flux alone is 1.13 to 6.0 times as
-fast as exoplanet-core's (which takes separations as input, so skips the
-orbit). Two things help: a time clearly outside the transit gets a flux of
-exactly 1 without computing a sine and cosine, and across the limb the
-three elliptic integrals share one calculation.
+rustellar-model is the fastest at every size. Its light curves are 1.12 to
+2.1 times as fast as PyTransit's, and its flux alone is 1.13 to 6.0 times
+as fast as exoplanet-core's (which takes separations as input, so skips
+the orbit). Two things help: a time clearly outside the transit gets a
+flux of exactly 1 without computing a sine and cosine, and across the limb
+the three elliptic integrals share one calculation.
 
 With exposure averaging it is also the fastest, 10 to 18% ahead of
 PyTransit. Each exposure needs only one sine and cosine (the sample

@@ -1,0 +1,35 @@
+cell,spread
+rustellar-orbit speed / 100 / 0.1 / Mean anomalies,0.0000
+rustellar-orbit speed / 100 / 0.1 / e,0.0000
+rustellar-orbit speed / 100 / 0.5 / Mean anomalies,0.0000
+rustellar-orbit speed / 100 / 0.5 / e,0.0000
+rustellar-orbit speed / 100 / 0.9 / Mean anomalies,0.0000
+rustellar-orbit speed / 100 / 0.9 / e,0.0000
+rustellar-orbit speed / 100 / 0.999 / Mean anomalies,0.0000
+rustellar-orbit speed / 100 / 0.999 / e,0.0000
+rustellar-orbit speed / 1000000 / 0.1 / Mean anomalies,0.0000
+rustellar-orbit speed / 1000000 / 0.1 / e,0.0000
+rustellar-orbit speed / 1000000 / 0.5 / Mean anomalies,0.0000
+rustellar-orbit speed / 1000000 / 0.5 / e,0.0000
+rustellar-orbit speed / 1000000 / 0.9 / Mean anomalies,0.0000
+rustellar-orbit speed / 1000000 / 0.9 / e,0.0000
+rustellar-orbit speed / 1000000 / 0.999 / Mean anomalies,0.0000
+rustellar-orbit speed / 1000000 / 0.999 / e,0.0000
+rustellar-orbit speed / single / rustellar-orbit,0.0000
+rustellar-orbit speed / single / scipy 1.17.1 + exoplanet-core 0.4.0,0.0000
+rustellar-orbit speed / eccentric / rustellar-orbit,0.0000
+rustellar-orbit speed / eccentric / scipy 1.17.1 + exoplanet-core 0.4.0,0.0000
+rustellar-orbit speed / near circular / rustellar-orbit,0.0000
+rustellar-orbit speed / near circular / scipy 1.17.1 + exoplanet-core 0.4.0,0.0000
+rustellar-orbit speed / high e / rustellar-orbit,0.0000
+rustellar-orbit speed / high e / scipy 1.17.1 + exoplanet-core 0.4.0,0.0000
+rustellar-orbit speed / two planets trend / rustellar-orbit,0.0112
+rustellar-orbit speed / two planets trend / scipy 1.17.1 + exoplanet-core 0.4.0,0.0000
+rustellar-orbit speed / jitter / rustellar-orbit,0.0000
+rustellar-orbit speed / jitter / scipy 1.17.1 + exoplanet-core 0.4.0,0.0000
+rustellar-orbit speed / sparse jitter / rustellar-orbit,0.0000
+rustellar-orbit speed / sparse jitter / scipy 1.17.1 + exoplanet-core 0.4.0,0.0000
+rustellar-orbit speed / positions / rustellar-orbit, background,0.0000
+rustellar-orbit speed / positions / htof 1.2.1, background,0.0000
+rustellar-orbit speed / faint / rustellar-orbit, background,0.0000
+rustellar-orbit speed / faint / htof 1.2.1, background,0.0000

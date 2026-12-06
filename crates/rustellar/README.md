@@ -30,6 +30,13 @@ searches fall back to the CPU.
 The shared types from `rustellar-core` (`LightCurve`, `Epoch`, `TimeDelta`)
 are always included.
 
+Each tool's README has a **How it compares** section: its accuracy and
+speed against the Python packages astronomers already use (batman,
+transitleastsquares, astropy, wotan, emcee and others), each package in
+its own row or column, and the better value in bold. They are on the
+tools' crates.io pages and in the
+[repository](https://github.com/khaelemw/rustellar).
+
 **Status:** version 0.1. The API may still change before 1.0.
 
 ## License

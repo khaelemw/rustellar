@@ -15,7 +15,7 @@ rustellar = { version = "0.1", features = ["joint"] }
 rustellar-joint = "0.1"
 ```
 
-**Status:** unreleased. The API may still change before 1.0.
+**Status:** version 0.1. The API may still change before 1.0.
 
 ## Statement of need
 
@@ -83,7 +83,15 @@ assert_eq!(posterior.coordinates().len(), 7);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-## Accuracy
+## How it compares
+
+Against exact values (mpmath at 40 digits) and against the same
+posteriors written with batman 2.5.1, exoplanet-core 0.4.0 and numpy 2.4.3
+and sampled by zeus 2.5.4. Each package is named in full. Every table
+gives errors, gaps or times, so lower is better, and the better value is
+in **bold**.
+
+### Accuracy
 
 The log-likelihood at 300 points about the truth of a synthetic planet (a
 light curve of 400 points and 30 velocities from two instruments;
@@ -93,10 +101,10 @@ of conjunction) alongside, as relative errors; the light curve's from the
 sky separations at 40 digits and exoplanet-core's full-precision flux,
 with batman 2.5.1's alongside, as differences in `ln L`:
 
-| Worst error | rustellar-joint | Reference |
-|---|--:|--:|
-| Light curve, in `ln L` | 5.2e-11 | 2.4e-3 (batman) |
-| Velocities, relative | 3.1e-15 | 3.7e-14 (exoplanet-core) |
+| Worst error | rustellar-joint | Other package | Its error |
+|---|--:|---|--:|
+| Light curve, in `ln L` | **5.2e-11** | batman 2.5.1 | 2.4e-3 |
+| Velocities, relative | **3.1e-15** | exoplanet-core 0.4.0 | 3.7e-14 |
 
 batman's error comes from its default tolerance on the flux, 1 ppm.
 
@@ -105,17 +113,17 @@ snooker move a fifth of the time, 20,000 steps, the first 5,000
 discarded), against zeus 2.5.4 on the same log-probability written with
 batman and exoplanet-core (eight chains of 20,000 steps pooled; 14
 coordinates and the star's density and the inclination): the worst gap
-of any percentile in zeus's sigma, beyond zeus's own chains' spread:
+of any percentile of rustellar-joint's posterior from zeus's, in zeus's
+sigma, beyond zeus's own chains' spread:
 
-| Worst gap, in sigma | Seed 11 (the test) | Worst of 20 seeds | Median of 20 seeds |
-|---|--:|--:|--:|
-| 16th, 50th and 84th percentiles | 0.034 | 0.079 | 0.029 |
-| 2.5th and 97.5th percentiles | 0.044 | 0.156 | 0.035 |
+| Percentiles | Seed 11 (the test) | Worst of 20 seeds | Median of 20 seeds | The test allows |
+|---|--:|--:|--:|--:|
+| 16th, 50th and 84th | 0.034 | 0.079 | 0.029 | 0.15 |
+| 2.5th and 97.5th | 0.044 | 0.156 | 0.035 | 0.3 |
 
-The test passes below 0.15 and 0.3. The chain takes about 9 seconds on 8
-threads.
+The chain takes about 9 seconds on 8 threads.
 
-### Astrometry with velocities
+#### Astrometry with velocities
 
 The log-likelihood at 300 points about the truth of a synthetic star with
 a dark companion (40 two-dimensional positions with correlated errors,
@@ -125,10 +133,10 @@ astrometric orbit from its three-dimensional geometry rather than
 Thiele-Innes constants, the background solved from the normal
 equations):
 
-| Worst error | rustellar-joint | Reference |
-|---|--:|--:|
-| Astrometry, in `ln L` | 7.1e-14 | 2.1e-13 (numpy 2.4.3, `lstsq`) |
-| Velocities, relative | 2.0e-14 | 1.3e-13 (exoplanet-core) |
+| Worst error | rustellar-joint | Other package | Its error |
+|---|--:|---|--:|
+| Astrometry, in `ln L` | **7.1e-14** | numpy 2.4.3 (`lstsq`) | 2.1e-13 |
+| Velocities, relative | **2.0e-14** | exoplanet-core 0.4.0 | 1.3e-13 |
 
 The reference script also checks the convention numerically: the star's
 motion away from the observer, differentiated, is its radial velocity to
@@ -138,18 +146,17 @@ The posterior, sampled as above, against zeus 2.5.4 on the same
 log-probability written in numpy and exoplanet-core (eight chains of
 20,000 steps pooled; 11 coordinates, the inclination, the orbital
 parallax and the companion's mass for a star of one solar mass): the
-worst gap of any percentile in zeus's sigma, beyond zeus's own chains'
-spread:
+worst gap of any percentile of rustellar-joint's posterior from zeus's, in
+zeus's sigma, beyond zeus's own chains' spread:
 
-| Worst gap, in sigma | Seed 11 (the test) | Worst of 20 seeds | Median of 20 seeds |
-|---|--:|--:|--:|
-| 16th, 50th and 84th percentiles | 0.021 | 0.027 | 0.014 |
-| 2.5th and 97.5th percentiles | 0.022 | 0.037 | 0.015 |
+| Percentiles | Seed 11 (the test) | Worst of 20 seeds | Median of 20 seeds | The test allows |
+|---|--:|--:|--:|--:|
+| 16th, 50th and 84th | 0.021 | 0.027 | 0.014 | 0.06 |
+| 2.5th and 97.5th | 0.022 | 0.037 | 0.015 | 0.08 |
 
-The test passes below 0.06 and 0.08. The chain takes about 4 seconds on 8
-threads.
+The chain takes about 4 seconds on 8 threads.
 
-## Speed
+### Speed
 
 One thread, on an AMD Ryzen 7 5700G, Rust 1.99, Python 3.12: the time per
 log-probability evaluation of the posteriors above. `cargo validate speed
@@ -157,15 +164,15 @@ joint` reruns them.
 
 | Point | rustellar-joint | batman 2.5.1 + exoplanet-core 0.4.0 |
 |---|--:|--:|
-| The truth | 56.6 µs | 100.8 µs |
-| About the truth | 55.4 µs | 154.3 µs |
+| The truth | **55.4 µs** | 100.8 µs |
+| About the truth | **54.6 µs** | 154.3 µs |
 
 With astrometry:
 
 | Point | rustellar-joint | numpy 2.4.3 + exoplanet-core 0.4.0 |
 |---|--:|--:|
-| The truth | 9.9 µs | 368.6 µs |
-| About the truth | 9.8 µs | 376.4 µs |
+| The truth | **9.6 µs** | 368.6 µs |
+| About the truth | **9.6 µs** | 376.4 µs |
 
 ## References
 

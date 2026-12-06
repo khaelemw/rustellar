@@ -60,7 +60,8 @@ cargo validate diff 0.1.0 0.2.0             # what changed between two releases
 cargo validate diff 0.1.0 results/mine      # or against any saved folder
 ```
 
-`--save` writes to this version's folder, and `--to DIR` writes anywhere
+`--save` writes to this version's folder (this crate's version, kept
+equal to the `rustellar` umbrella's), and `--to DIR` writes anywhere
 else; saving again adds to the folder and the card. With `--repeat N`,
 each speed suite runs N times and saves the best time for each cell, with
 its spread (the median's distance from the best) in

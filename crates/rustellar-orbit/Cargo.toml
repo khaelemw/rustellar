@@ -1,7 +1,7 @@
 [package]
 name = "rustellar-orbit"
 description = "Keplerian orbits in pure Rust: Kepler's equation to full precision, for radial velocities and astrometry"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
