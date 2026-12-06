@@ -6,7 +6,7 @@ All notable changes to this crate are recorded here. The format follows
 
 ## 0.1.0 - Unreleased
 
-Initial release: Kepler's equation, radial-velocity orbits and fits, and The Joker.
+Initial release: Kepler's equation, radial-velocity orbits and fits, The Joker, and astrometric orbits.
 
 ### Added
 
@@ -23,3 +23,9 @@ Initial release: Kepler's equation, radial-velocity orbits and fits, and The Jok
 - `Joker`, `JokerPrior`, `PriorSample`, `JokerSample`, `JokerSamples`: The
   Joker's rejection sampling of sparse radial-velocity posteriors, with
   the linear parameters marginalised.
+- `Astrometry`, `AstrometricPeriodogram`, `AstrometricPeriodogramResult`,
+  `AstrometricFit`, `AstrometricOrbit`, `AstrometricParameter`, `Motion`:
+  astrometric orbits from positions or along-scan measurements, a
+  periodogram over the Thiele-Innes constants and a linear background, the
+  linear fit with its covariance, and Campbell elements.
+- `OrbitError::Correlation` and `OrbitError::Degenerate`.

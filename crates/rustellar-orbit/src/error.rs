@@ -37,6 +37,10 @@ pub enum OrbitError {
     TooFewPoints,
     /// A prior's bounds or scales are not valid.
     Prior,
+    /// A correlation is not in `(-1, 1)`.
+    Correlation,
+    /// The data cannot constrain every parameter of the model.
+    Degenerate,
 }
 
 impl fmt::Display for OrbitError {
@@ -50,6 +54,8 @@ impl fmt::Display for OrbitError {
             Self::Errors => write!(f, "the standard errors must be finite and positive"),
             Self::Index => write!(f, "no such orbit, dataset or parameter in the fit"),
             Self::Prior => write!(f, "the prior's bounds or scales are not valid"),
+            Self::Correlation => write!(f, "a correlation must be above -1 and below 1"),
+            Self::Degenerate => write!(f, "the data cannot constrain every parameter"),
             Self::TooFewPoints => write!(f, "there must be more velocities than parameters fitted"),
         }
     }

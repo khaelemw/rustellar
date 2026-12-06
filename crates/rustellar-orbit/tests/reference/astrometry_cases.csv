@@ -1,0 +1,4 @@
+case,kind,motion,reference,period,e,tp,a,inclination,omega,node
+positions,positions,linear,2458742.069683613,310.0,0.4,2458077.0,0.5,1.0,2.0,0.6
+along_scan,along_scan,accelerated,2458827.7327187085,820.0,0.2,2458300.0,0.8,0.5,4.0,2.2
+faint,positions,linear,2458766.44573368,95.0,0.1,2458020.0,0.02,2.0,1.0,1.5

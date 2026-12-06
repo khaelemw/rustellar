@@ -1,0 +1,1179 @@
+//! Astrometric orbits: the star's (or photocentre's) wobble on the sky
+//! from two-dimensional positions or one-dimensional along-scan
+//! measurements, as Thiele-Innes constants over a linear astrometric
+//! background; a periodogram over period, eccentricity and time of
+//! periastron; the linear fit at one trial with its covariance; and Campbell
+//! elements from the Thiele-Innes constants.
+
+use std::f64::consts::{PI, TAU};
+use std::num::NonZeroUsize;
+use std::thread;
+
+use crate::error::OrbitError;
+use crate::kepler::Kepler;
+use crate::lm::{Householder, covariance, dot};
+
+/// How the star moves apart from its orbit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Motion {
+    /// A fixed position: the two offsets.
+    Static,
+    /// The offsets and a proper motion.
+    #[default]
+    Linear,
+    /// The offsets, a proper motion and a constant acceleration (`x =
+    /// x0 + mu tau + g tau^2 / 2`, `tau` the time from the reference time).
+    Accelerated,
+}
+
+impl Motion {
+    const fn columns(self) -> usize {
+        match self {
+            Self::Static => 2,
+            Self::Linear => 4,
+            Self::Accelerated => 6,
+        }
+    }
+}
+
+/// One linear parameter of an astrometric fit. `Ra` is along right
+/// ascension times the cosine of the declination, `Dec` along declination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AstrometricParameter {
+    /// The offset in right ascension at the reference time.
+    RaOffset,
+    /// The offset in declination at the reference time.
+    DecOffset,
+    /// The proper motion in right ascension.
+    RaProperMotion,
+    /// The proper motion in declination.
+    DecProperMotion,
+    /// The acceleration in right ascension.
+    RaAcceleration,
+    /// The acceleration in declination.
+    DecAcceleration,
+    /// The parallax, in the units of the data per unit parallax factor.
+    Parallax,
+    /// The Thiele-Innes constant `A`.
+    A,
+    /// The Thiele-Innes constant `B`.
+    B,
+    /// The Thiele-Innes constant `F`.
+    F,
+    /// The Thiele-Innes constant `G`.
+    G,
+}
+
+/// Astrometric measurements: two-dimensional positions, or one-dimensional
+/// measurements along a scan direction, with optional parallax factors.
+///
+/// Units are the caller's: any angle unit for the positions (the same for
+/// both coordinates and every derived size), any time unit for the times
+/// (the same for periods).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Astrometry {
+    time: Vec<f64>,
+    /// Per whitened row: its epoch, and the coefficients `u`, `v` by which a
+    /// model's (ra, dec) at that epoch enters it.
+    rows: Vec<(usize, f64, f64)>,
+    /// The whitened measurement of each row.
+    y: Vec<f64>,
+    parallax: Option<(Vec<f64>, Vec<f64>)>,
+}
+
+fn finite(values: &[f64]) -> Result<(), OrbitError> {
+    if values.iter().all(|v| v.is_finite()) {
+        Ok(())
+    } else {
+        Err(OrbitError::NotFinite)
+    }
+}
+
+fn positive(values: &[f64]) -> Result<(), OrbitError> {
+    if values.iter().all(|&v| v.is_finite() && v > 0.0) {
+        Ok(())
+    } else {
+        Err(OrbitError::Errors)
+    }
+}
+
+impl Astrometry {
+    /// Two-dimensional positions: offsets in right ascension (times the
+    /// cosine of the declination) and declination, their standard errors,
+    /// and optionally each epoch's correlation between the two.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::NoData`] with no epochs, [`OrbitError::Lengths`] for
+    /// lengths that differ, [`OrbitError::NotFinite`] for a value that is
+    /// not finite, [`OrbitError::Errors`] for an error that is not positive,
+    /// [`OrbitError::Correlation`] for a correlation outside `(-1, 1)`.
+    pub fn positions(
+        time: Vec<f64>,
+        ra: &[f64],
+        dec: &[f64],
+        ra_error: &[f64],
+        dec_error: &[f64],
+        correlation: Option<&[f64]>,
+    ) -> Result<Self, OrbitError> {
+        let n = time.len();
+        if n == 0 {
+            return Err(OrbitError::NoData);
+        }
+        if [ra.len(), dec.len(), ra_error.len(), dec_error.len()]
+            .iter()
+            .any(|&l| l != n)
+            || correlation.is_some_and(|c| c.len() != n)
+        {
+            return Err(OrbitError::Lengths);
+        }
+        finite(&time)?;
+        finite(ra)?;
+        finite(dec)?;
+        positive(ra_error)?;
+        positive(dec_error)?;
+        if correlation.is_some_and(|c| c.iter().any(|r| r.is_nan() || r.abs() >= 1.0)) {
+            return Err(OrbitError::Correlation);
+        }
+        let mut rows = Vec::with_capacity(2 * n);
+        let mut y = Vec::with_capacity(2 * n);
+        for i in 0..n {
+            let rho = correlation.map_or(0.0, |c| c[i]);
+            // The inverse of the covariance's Cholesky factor, row by row.
+            let s = ((1.0 - rho) * (1.0 + rho)).sqrt();
+            let u1 = 1.0 / ra_error[i];
+            let u2 = -rho / (ra_error[i] * s);
+            let v2 = 1.0 / (dec_error[i] * s);
+            rows.push((i, u1, 0.0));
+            y.push(u1 * ra[i]);
+            rows.push((i, u2, v2));
+            y.push(u2.mul_add(ra[i], v2 * dec[i]));
+        }
+        Ok(Self {
+            time,
+            rows,
+            y,
+            parallax: None,
+        })
+    }
+
+    /// One-dimensional measurements along scan directions: each the
+    /// position projected on the direction at position angle `scan_angle`
+    /// (radians, from north through east), so `w = ra sin(psi) + dec
+    /// cos(psi)`; with their standard errors.
+    ///
+    /// # Errors
+    ///
+    /// As [`Astrometry::positions`].
+    pub fn along_scan(
+        time: Vec<f64>,
+        abscissa: &[f64],
+        error: &[f64],
+        scan_angle: &[f64],
+    ) -> Result<Self, OrbitError> {
+        let n = time.len();
+        if n == 0 {
+            return Err(OrbitError::NoData);
+        }
+        if abscissa.len() != n || error.len() != n || scan_angle.len() != n {
+            return Err(OrbitError::Lengths);
+        }
+        finite(&time)?;
+        finite(abscissa)?;
+        finite(scan_angle)?;
+        positive(error)?;
+        let rows = (0..n)
+            .map(|i| {
+                let (s, c) = scan_angle[i].sin_cos();
+                (i, s / error[i], c / error[i])
+            })
+            .collect();
+        let y = (0..n).map(|i| abscissa[i] / error[i]).collect();
+        Ok(Self {
+            time,
+            rows,
+            y,
+            parallax: None,
+        })
+    }
+
+    /// Each epoch's parallax factors in right ascension and declination
+    /// (the displacement per unit parallax), which adds the parallax to the
+    /// linear background. They come from the observer's position, which
+    /// this crate leaves to the caller.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Lengths`] unless one per epoch, [`OrbitError::NotFinite`]
+    /// for one that is not finite.
+    pub fn with_parallax_factors(
+        mut self,
+        ra: Vec<f64>,
+        dec: Vec<f64>,
+    ) -> Result<Self, OrbitError> {
+        if ra.len() != self.time.len() || dec.len() != self.time.len() {
+            return Err(OrbitError::Lengths);
+        }
+        finite(&ra)?;
+        finite(&dec)?;
+        self.parallax = Some((ra, dec));
+        Ok(self)
+    }
+
+    /// The epochs.
+    #[must_use]
+    pub fn time(&self) -> &[f64] {
+        &self.time
+    }
+
+    /// The number of measurements: two per epoch for positions, one for
+    /// along-scan.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Never: there is at least one epoch.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+}
+
+/// An astrometric orbit: period, eccentricity and time of periastron, and
+/// the Thiele-Innes constants `A, B, F, G`, so that the offset is
+///
+/// `ra = B X + G Y`, `dec = A X + F Y`, with `X = cos E - e`,
+/// `Y = sqrt(1 - e^2) sin E`
+///
+/// and `E` the eccentric anomaly. In Campbell elements (semi-major axis
+/// `a`, inclination `i`, argument of periastron `w`, ascending node `W`):
+///
+/// `A = a (cos w cos W - sin w sin W cos i)`,
+/// `B = a (cos w sin W + sin w cos W cos i)`,
+/// `F = -a (sin w cos W + cos w sin W cos i)`,
+/// `G = -a (sin w sin W - cos w cos W cos i)`.
+///
+/// Astrometry alone cannot tell `(w, W)` from `(w + pi, W + pi)`; this type
+/// takes `W` in `[0, pi)`.
+///
+/// # Examples
+///
+/// ```
+/// use rustellar_orbit::AstrometricOrbit;
+///
+/// let orbit = AstrometricOrbit::from_campbell(400.0, 0.3, 120.0, 2.5, 1.1, 0.7, 2.0)?;
+/// let back = AstrometricOrbit::from_thiele_innes(400.0, 0.3, 120.0, orbit.thiele_innes())?;
+/// assert!((back.inclination() - 1.1).abs() < 1e-15);
+/// assert!((back.ascending_node() - 2.0).abs() < 1e-15);
+/// # Ok::<(), rustellar_orbit::OrbitError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AstrometricOrbit {
+    period: f64,
+    kepler: Kepler,
+    periastron: f64,
+    thiele_innes: [f64; 4],
+}
+
+/// The Campbell elements `(a, i, w, W)` of Thiele-Innes constants, through
+/// `A + G = a (1 + cos i) cos(w + W)`, `B - F = a (1 + cos i) sin(w + W)`,
+/// `A - G = a (1 - cos i) cos(w - W)`, `-(B + F) = a (1 - cos i)
+/// sin(w - W)`: no cancellation at any inclination.
+fn campbell([a, b, f, g]: [f64; 4]) -> [f64; 4] {
+    let p = (a + g).hypot(b - f);
+    let q = (a - g).hypot(b + f);
+    let sum = if p == 0.0 { 0.0 } else { (b - f).atan2(a + g) };
+    let difference = if q == 0.0 {
+        0.0
+    } else {
+        (-(b + f)).atan2(a - g)
+    };
+    let semi = 0.5 * (p + q);
+    let inclination = 2.0 * (q / p).sqrt().atan();
+    let mut omega = 0.5 * (sum + difference);
+    let mut node = 0.5 * (sum - difference);
+    // The node in [0, pi); w with it.
+    if node < 0.0 {
+        node += PI;
+        omega += PI;
+    } else if node >= PI {
+        node -= PI;
+        omega -= PI;
+    }
+    omega = omega.rem_euclid(TAU);
+    [semi, inclination, omega, node]
+}
+
+impl AstrometricOrbit {
+    /// The orbit with Thiele-Innes constants `[A, B, F, G]`.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Period`] for a period that is not finite and positive,
+    /// [`OrbitError::Eccentricity`] unless `0 <= e < 1`,
+    /// [`OrbitError::NotFinite`] for a time or constant that is not finite.
+    pub fn from_thiele_innes(
+        period: f64,
+        eccentricity: f64,
+        time_of_periastron: f64,
+        thiele_innes: [f64; 4],
+    ) -> Result<Self, OrbitError> {
+        if !(period.is_finite() && period > 0.0) {
+            return Err(OrbitError::Period);
+        }
+        let kepler = Kepler::new(eccentricity)?;
+        if !time_of_periastron.is_finite() || thiele_innes.iter().any(|v| !v.is_finite()) {
+            return Err(OrbitError::NotFinite);
+        }
+        Ok(Self {
+            period,
+            kepler,
+            periastron: time_of_periastron,
+            thiele_innes,
+        })
+    }
+
+    /// The orbit with semi-major axis `a`, inclination `i`, argument of
+    /// periastron `w` and ascending node `W` (radians).
+    ///
+    /// # Errors
+    ///
+    /// As [`AstrometricOrbit::from_thiele_innes`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_campbell(
+        period: f64,
+        eccentricity: f64,
+        time_of_periastron: f64,
+        semi_major_axis: f64,
+        inclination: f64,
+        argument_of_periastron: f64,
+        ascending_node: f64,
+    ) -> Result<Self, OrbitError> {
+        let (sw, cw) = argument_of_periastron.sin_cos();
+        let (sn, cn) = ascending_node.sin_cos();
+        let ci = inclination.cos();
+        let a = semi_major_axis;
+        let constants = [
+            a * (cw * cn - sw * sn * ci),
+            a * (cw * sn + sw * cn * ci),
+            -a * (sw * cn + cw * sn * ci),
+            -a * (sw * sn - cw * cn * ci),
+        ];
+        Self::from_thiele_innes(period, eccentricity, time_of_periastron, constants)
+    }
+
+    /// The period.
+    #[must_use]
+    pub const fn period(&self) -> f64 {
+        self.period
+    }
+
+    /// The eccentricity.
+    #[must_use]
+    pub const fn eccentricity(&self) -> f64 {
+        self.kepler.eccentricity()
+    }
+
+    /// The time of periastron passage.
+    #[must_use]
+    pub const fn time_of_periastron(&self) -> f64 {
+        self.periastron
+    }
+
+    /// The Thiele-Innes constants `[A, B, F, G]`.
+    #[must_use]
+    pub const fn thiele_innes(&self) -> [f64; 4] {
+        self.thiele_innes
+    }
+
+    /// The semi-major axis.
+    #[must_use]
+    pub fn semi_major_axis(&self) -> f64 {
+        campbell(self.thiele_innes)[0]
+    }
+
+    /// The inclination, in `[0, pi]`.
+    #[must_use]
+    pub fn inclination(&self) -> f64 {
+        campbell(self.thiele_innes)[1]
+    }
+
+    /// The argument of periastron, in `[0, 2 pi)`.
+    #[must_use]
+    pub fn argument_of_periastron(&self) -> f64 {
+        campbell(self.thiele_innes)[2]
+    }
+
+    /// The longitude of the ascending node, in `[0, pi)`.
+    #[must_use]
+    pub fn ascending_node(&self) -> f64 {
+        campbell(self.thiele_innes)[3]
+    }
+
+    /// The offset `(ra, dec)` at time `t`.
+    #[must_use]
+    pub fn offset(&self, t: f64) -> (f64, f64) {
+        let (x, y) = elliptic(&self.kepler, self.period, self.periastron, t);
+        let [a, b, f, g] = self.thiele_innes;
+        (b.mul_add(x, g * y), a.mul_add(x, f * y))
+    }
+}
+
+/// `X = cos E - e` and `Y = sqrt(1 - e^2) sin E` at time `t`, the first as
+/// `(1 - e) - (1 - cos E)`: no cancellation near periastron.
+fn elliptic(kepler: &Kepler, period: f64, periastron: f64, t: f64) -> (f64, f64) {
+    let d = t - periastron;
+    let rest = (-(d / period).round()).mul_add(period, d);
+    let a = kepler.anomalies(TAU * (rest / period));
+    (
+        kepler.one_less() - a.one_less_cos(),
+        kepler.root() * a.sin_eccentric(),
+    )
+}
+
+/// The periodogram's grid in eccentricity and time of periastron.
+#[derive(Debug, Clone, PartialEq)]
+struct Grid {
+    eccentricities: Vec<f64>,
+    phases: usize,
+}
+
+/// A periodogram of astrometric orbits: at each trial period, eccentricity
+/// and time of periastron the orbit's four Thiele-Innes constants and the
+/// linear background are fitted exactly, and the trial scores the fall in
+/// `chi^2` from the background alone.
+///
+/// The background's QR is computed once; each trial projects the four
+/// orbit columns out of it and sums the squares of the residual's
+/// components along them, so the fall in `chi^2` is computed directly, not
+/// as a difference of two `chi^2`: as accurate for a faint orbit as for a
+/// strong one. A trial costs `O(n p)` for `p` background parameters.
+///
+/// For a circular orbit the time of periastron is absorbed in the
+/// Thiele-Innes constants, so circular trials need one per period.
+///
+/// # Examples
+///
+/// ```
+/// use std::num::NonZeroUsize;
+/// use rustellar_orbit::{AstrometricOrbit, AstrometricPeriodogram, Astrometry};
+///
+/// let orbit = AstrometricOrbit::from_campbell(300.0, 0.0, 50.0, 1.0, 0.9, 0.0, 1.2)?;
+/// let time: Vec<f64> = (0..60).map(|i| 17.3 * f64::from(i)).collect();
+/// let (ra, dec): (Vec<f64>, Vec<f64>) = time
+///     .iter()
+///     .map(|&t| {
+///         let (x, y) = orbit.offset(t);
+///         (x + 3.0 + 0.002 * t, y - 1.0)
+///     })
+///     .unzip();
+/// let data = Astrometry::positions(time, &ra, &dec, &[0.1; 60], &[0.1; 60], None)?;
+/// let search = AstrometricPeriodogram::new(data)?;
+/// let periods = search.periods(50.0, 2000.0, 5.0)?;
+/// let result = search.run(&periods, NonZeroUsize::MIN)?;
+/// let best = result.periods()[result.best()];
+/// assert!((best - 300.0).abs() < 10.0);
+/// # Ok::<(), rustellar_orbit::OrbitError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct AstrometricPeriodogram {
+    data: Astrometry,
+    motion: Motion,
+    reference: f64,
+    grid: Grid,
+}
+
+/// The background's QR and what follows from it, shared by every trial.
+struct Setup {
+    /// Per epoch, the whitened background design's QR.
+    background: Householder,
+    p: usize,
+    /// The residual of the background fit in `Q`'s coordinates, rows `p..`.
+    residual: Vec<f64>,
+    chi_squared: f64,
+}
+
+/// The pivots below this fraction of a column's own norm count as zero:
+/// the orbit column lies in the background's span.
+const DEGENERATE: f64 = 1e-12;
+
+/// Trial periods per thread task.
+const CHUNK: usize = 64;
+
+impl AstrometricPeriodogram {
+    /// A periodogram of `data` with a proper motion (and the parallax if
+    /// `data` has parallax factors), a reference time at the mean epoch,
+    /// and circular orbits only.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::TooFewPoints`] unless the data outnumber the background
+    /// and orbit parameters.
+    pub fn new(data: Astrometry) -> Result<Self, OrbitError> {
+        #[allow(clippy::cast_precision_loss)]
+        let reference = data.time.iter().sum::<f64>() / data.time.len() as f64;
+        let search = Self {
+            data,
+            motion: Motion::Linear,
+            reference,
+            grid: Grid {
+                eccentricities: vec![0.0],
+                phases: 1,
+            },
+        };
+        search.check()?;
+        Ok(search)
+    }
+
+    fn check(&self) -> Result<(), OrbitError> {
+        if self.data.len() <= self.background_columns() + 4 {
+            return Err(OrbitError::TooFewPoints);
+        }
+        Ok(())
+    }
+
+    fn background_columns(&self) -> usize {
+        self.motion.columns() + usize::from(self.data.parallax.is_some())
+    }
+
+    /// The motion apart from the orbit.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::TooFewPoints`] as for [`AstrometricPeriodogram::new`].
+    pub fn with_motion(mut self, motion: Motion) -> Result<Self, OrbitError> {
+        self.motion = motion;
+        self.check()?;
+        Ok(self)
+    }
+
+    /// The reference time of the offsets and proper motion.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::NotFinite`] unless finite.
+    pub fn with_reference_time(mut self, t: f64) -> Result<Self, OrbitError> {
+        if !t.is_finite() {
+            return Err(OrbitError::NotFinite);
+        }
+        self.reference = t;
+        Ok(self)
+    }
+
+    /// Eccentricities to try at each period, and for each above zero
+    /// `phases` times of periastron spread evenly over the period.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Eccentricity`] for one outside `[0, 1)`,
+    /// [`OrbitError::NoData`] for none or no phases.
+    pub fn with_eccentricities(
+        mut self,
+        eccentricities: Vec<f64>,
+        phases: usize,
+    ) -> Result<Self, OrbitError> {
+        if eccentricities.is_empty() || phases == 0 {
+            return Err(OrbitError::NoData);
+        }
+        if eccentricities.iter().any(|e| !(0.0..1.0).contains(e)) {
+            return Err(OrbitError::Eccentricity);
+        }
+        self.grid = Grid {
+            eccentricities,
+            phases,
+        };
+        Ok(self)
+    }
+
+    /// The reference time.
+    #[must_use]
+    pub const fn reference_time(&self) -> f64 {
+        self.reference
+    }
+
+    /// Trial periods from `min` to `max`, evenly spaced in frequency with
+    /// `oversampling` steps per the inverse of the data's time span, in
+    /// increasing period.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Period`] unless `0 < min < max` (finite) and
+    /// `oversampling` is finite and positive, or for data at one epoch.
+    pub fn periods(&self, min: f64, max: f64, oversampling: f64) -> Result<Vec<f64>, OrbitError> {
+        let (lo, hi) = self
+            .data
+            .time
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &t| {
+                (a.min(t), b.max(t))
+            });
+        let span = hi - lo;
+        if !(min > 0.0 && min < max && max.is_finite() && oversampling > 0.0)
+            || !oversampling.is_finite()
+            || span <= 0.0
+        {
+            return Err(OrbitError::Period);
+        }
+        let step = 1.0 / (oversampling * span);
+        let (f_lo, f_hi) = (1.0 / max, 1.0 / min);
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        let count = ((f_hi - f_lo) / step).floor() as usize + 1;
+        #[allow(clippy::cast_precision_loss)]
+        let mut out: Vec<f64> = (0..count)
+            .map(|k| 1.0 / (k as f64).mul_add(step, f_lo))
+            .collect();
+        out.reverse();
+        Ok(out)
+    }
+
+    /// The whitened background design (column-major, rows by columns).
+    fn background(&self) -> Vec<f64> {
+        let m = self.data.len();
+        let p = self.background_columns();
+        let mut a = vec![0.0; m * p];
+        for (r, &(i, u, v)) in self.data.rows.iter().enumerate() {
+            let tau = self.data.time[i] - self.reference;
+            let mut col = 0;
+            let mut put = |cu: f64, cv: f64| {
+                a[col * m + r] = u.mul_add(cu, v * cv);
+                col += 1;
+            };
+            put(1.0, 0.0);
+            put(0.0, 1.0);
+            if self.motion != Motion::Static {
+                put(tau, 0.0);
+                put(0.0, tau);
+            }
+            if self.motion == Motion::Accelerated {
+                put(0.5 * tau * tau, 0.0);
+                put(0.0, 0.5 * tau * tau);
+            }
+            if let Some((pa, pd)) = &self.data.parallax {
+                put(pa[i], pd[i]);
+            }
+        }
+        a
+    }
+
+    /// The four whitened orbit columns (column-major) for `[A, B, F, G]`.
+    fn orbit_columns(&self, kepler: &Kepler, period: f64, periastron: f64, out: &mut [f64]) {
+        let m = self.data.len();
+        let mut last = usize::MAX;
+        let (mut x, mut y) = (0.0, 0.0);
+        for (r, &(i, u, v)) in self.data.rows.iter().enumerate() {
+            if i != last {
+                (x, y) = elliptic(kepler, period, periastron, self.data.time[i]);
+                last = i;
+            }
+            out[r] = v * x;
+            out[m + r] = u * x;
+            out[2 * m + r] = v * y;
+            out[3 * m + r] = u * y;
+        }
+    }
+
+    fn setup(&self) -> Result<Setup, OrbitError> {
+        let m = self.data.len();
+        let p = self.background_columns();
+        let design = self.background();
+        let norms: Vec<f64> = (0..p)
+            .map(|j| dot(&design[j * m..(j + 1) * m], &design[j * m..(j + 1) * m]).sqrt())
+            .collect();
+        let background = Householder::new(design, m, p);
+        if (0..p).any(|j| background.diagonal(j).abs() <= DEGENERATE * norms[j]) {
+            return Err(OrbitError::Degenerate);
+        }
+        let mut z = self.data.y.clone();
+        background.apply_transpose(&mut z);
+        let residual = z[p..].to_vec();
+        let chi_squared = dot(&residual, &residual);
+        Ok(Setup {
+            background,
+            p,
+            residual,
+            chi_squared,
+        })
+    }
+
+    /// The fall in `chi^2` at one trial; `columns` and `r` are scratch.
+    fn trial(
+        &self,
+        setup: &Setup,
+        kepler: &Kepler,
+        period: f64,
+        periastron: f64,
+        columns: &mut [f64],
+        r: &mut Vec<f64>,
+    ) -> f64 {
+        let m = self.data.len();
+        let p = setup.p;
+        self.orbit_columns(kepler, period, periastron, columns);
+        let mut norms = [0.0; 4];
+        for (k, norm) in norms.iter_mut().enumerate() {
+            let col = &mut columns[k * m..(k + 1) * m];
+            *norm = dot(col, col).sqrt();
+            setup.background.apply_transpose(col);
+        }
+        r.clear();
+        r.extend_from_slice(&setup.residual);
+        // A QR of the projected columns (rows p..), applied to the residual
+        // as it goes; a column with no part outside the background (or the
+        // columns before it) is skipped.
+        let rows = m - p;
+        let mut row = 0;
+        let mut fall = 0.0;
+        for k in 0..4 {
+            let (head, rest) = columns.split_at_mut((k + 1) * m);
+            let v = &mut head[k * m + p + row..];
+            let length = dot(v, v).sqrt();
+            if length <= DEGENERATE * norms[k] || row == rows {
+                continue;
+            }
+            let alpha = if v[0] > 0.0 { -length } else { length };
+            v[0] -= alpha;
+            let beta = 2.0 / dot(v, v);
+            let v = &*v;
+            for j in k + 1..4 {
+                let col = &mut rest[(j - k - 1) * m + p + row..(j - k) * m];
+                let t = beta * dot(v, col);
+                for (c, &vi) in col.iter_mut().zip(v) {
+                    *c -= t * vi;
+                }
+            }
+            let tail = &mut r[row..];
+            let t = beta * dot(v, tail);
+            for (c, &vi) in tail.iter_mut().zip(v) {
+                *c -= t * vi;
+            }
+            fall += tail[0] * tail[0];
+            row += 1;
+        }
+        fall
+    }
+
+    /// The best fall in `chi^2` over the grid at one period, with its
+    /// eccentricity and time of periastron.
+    fn best_at(&self, setup: &Setup, period: f64, keplers: &[Kepler]) -> (f64, f64, f64) {
+        let m = self.data.len();
+        let mut columns = vec![0.0; 4 * m];
+        let mut r = Vec::with_capacity(m);
+        let mut best = (f64::NEG_INFINITY, 0.0, self.reference);
+        for kepler in keplers {
+            let e = kepler.eccentricity();
+            let phases = if e == 0.0 { 1 } else { self.grid.phases };
+            for j in 0..phases {
+                #[allow(clippy::cast_precision_loss)]
+                let tp = (period * (j as f64 / phases as f64)) + self.reference;
+                let fall = self.trial(setup, kepler, period, tp, &mut columns, &mut r);
+                if fall > best.0 {
+                    best = (fall, e, tp);
+                }
+            }
+        }
+        best
+    }
+
+    /// The `chi^2` of the background alone.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Degenerate`] where the data cannot constrain the
+    /// background (say a parallax factor that is constant).
+    pub fn chi_squared_null(&self) -> Result<f64, OrbitError> {
+        Ok(self.setup()?.chi_squared)
+    }
+
+    /// The fall in `chi^2` from the background alone to the best orbit at
+    /// one period, eccentricity and time of periastron. For many trials,
+    /// [`AstrometricPeriodogram::run`] shares the background's QR among them.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Period`], [`OrbitError::Eccentricity`] or
+    /// [`OrbitError::NotFinite`] for an invalid trial,
+    /// [`OrbitError::Degenerate`] as for
+    /// [`AstrometricPeriodogram::chi_squared_null`].
+    pub fn delta_chi_squared(
+        &self,
+        period: f64,
+        eccentricity: f64,
+        time_of_periastron: f64,
+    ) -> Result<f64, OrbitError> {
+        if !(period.is_finite() && period > 0.0) {
+            return Err(OrbitError::Period);
+        }
+        if !time_of_periastron.is_finite() {
+            return Err(OrbitError::NotFinite);
+        }
+        let kepler = Kepler::new(eccentricity)?;
+        let setup = self.setup()?;
+        let m = self.data.len();
+        let mut columns = vec![0.0; 4 * m];
+        let mut r = Vec::with_capacity(m);
+        Ok(self.trial(
+            &setup,
+            &kepler,
+            period,
+            time_of_periastron,
+            &mut columns,
+            &mut r,
+        ))
+    }
+
+    /// The periodogram at `periods`, over `threads` threads (the same on
+    /// any number).
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Period`] for a period that is not finite and positive,
+    /// [`OrbitError::NoData`] for none, [`OrbitError::Degenerate`] as for
+    /// [`AstrometricPeriodogram::chi_squared_null`].
+    pub fn run(
+        &self,
+        periods: &[f64],
+        threads: NonZeroUsize,
+    ) -> Result<AstrometricPeriodogramResult, OrbitError> {
+        if periods.is_empty() {
+            return Err(OrbitError::NoData);
+        }
+        if periods.iter().any(|&p| !(p.is_finite() && p > 0.0)) {
+            return Err(OrbitError::Period);
+        }
+        let setup = self.setup()?;
+        let keplers: Vec<Kepler> = self
+            .grid
+            .eccentricities
+            .iter()
+            .map(|&e| Kepler::new(e))
+            .collect::<Result<_, _>>()?;
+        let mut best = vec![(0.0, 0.0, 0.0); periods.len()];
+        let threads = threads.get().min(periods.len().div_ceil(CHUNK)).max(1);
+        if threads == 1 {
+            for (slot, &p) in best.iter_mut().zip(periods) {
+                *slot = self.best_at(&setup, p, &keplers);
+            }
+        } else {
+            let per = periods.len().div_ceil(threads);
+            let (setup, keplers) = (&setup, &keplers);
+            thread::scope(|scope| {
+                for (slots, chunk) in best.chunks_mut(per).zip(periods.chunks(per)) {
+                    scope.spawn(move || {
+                        for (slot, &p) in slots.iter_mut().zip(chunk) {
+                            *slot = self.best_at(setup, p, keplers);
+                        }
+                    });
+                }
+            });
+        }
+        Ok(AstrometricPeriodogramResult {
+            periods: periods.to_vec(),
+            fall: best.iter().map(|b| b.0).collect(),
+            eccentricity: best.iter().map(|b| b.1).collect(),
+            periastron: best.iter().map(|b| b.2).collect(),
+            chi_squared_null: setup.chi_squared,
+        })
+    }
+
+    /// The linear fit, background and Thiele-Innes constants, at one
+    /// period, eccentricity and time of periastron.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Period`], [`OrbitError::Eccentricity`] or
+    /// [`OrbitError::NotFinite`] for an invalid trial,
+    /// [`OrbitError::Degenerate`] where the data cannot constrain every
+    /// parameter.
+    pub fn fit(
+        &self,
+        period: f64,
+        eccentricity: f64,
+        time_of_periastron: f64,
+    ) -> Result<AstrometricFit, OrbitError> {
+        if !(period.is_finite() && period > 0.0) {
+            return Err(OrbitError::Period);
+        }
+        if !time_of_periastron.is_finite() {
+            return Err(OrbitError::NotFinite);
+        }
+        let kepler = Kepler::new(eccentricity)?;
+        self.solve(Some((kepler, period, time_of_periastron)))
+    }
+
+    /// The linear fit of the background alone, with no orbit.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Degenerate`] where the data cannot constrain every
+    /// parameter.
+    pub fn fit_background(&self) -> Result<AstrometricFit, OrbitError> {
+        self.solve(None)
+    }
+
+    fn solve(&self, trial: Option<(Kepler, f64, f64)>) -> Result<AstrometricFit, OrbitError> {
+        let m = self.data.len();
+        let p = self.background_columns();
+        let n = p + if trial.is_some() { 4 } else { 0 };
+        let mut design = self.background();
+        if let Some((kepler, period, tp)) = &trial {
+            design.resize(m * n, 0.0);
+            self.orbit_columns(kepler, *period, *tp, &mut design[m * p..]);
+        }
+        let norms: Vec<f64> = (0..n)
+            .map(|j| dot(&design[j * m..(j + 1) * m], &design[j * m..(j + 1) * m]).sqrt())
+            .collect();
+        let qr = Householder::new(design.clone(), m, n);
+        if (0..n).any(|j| qr.diagonal(j).abs() <= DEGENERATE * norms[j]) {
+            return Err(OrbitError::Degenerate);
+        }
+        let mut z = self.data.y.clone();
+        qr.apply_transpose(&mut z);
+        let x = qr.solve(&z).ok_or(OrbitError::Degenerate)?;
+        let cov = covariance(&design, m, n).ok_or(OrbitError::Degenerate)?;
+        let mut parameters = vec![
+            AstrometricParameter::RaOffset,
+            AstrometricParameter::DecOffset,
+        ];
+        if self.motion != Motion::Static {
+            parameters.extend([
+                AstrometricParameter::RaProperMotion,
+                AstrometricParameter::DecProperMotion,
+            ]);
+        }
+        if self.motion == Motion::Accelerated {
+            parameters.extend([
+                AstrometricParameter::RaAcceleration,
+                AstrometricParameter::DecAcceleration,
+            ]);
+        }
+        if self.data.parallax.is_some() {
+            parameters.push(AstrometricParameter::Parallax);
+        }
+        let orbit = match trial {
+            Some((kepler, period, tp)) => {
+                parameters.extend([
+                    AstrometricParameter::A,
+                    AstrometricParameter::B,
+                    AstrometricParameter::F,
+                    AstrometricParameter::G,
+                ]);
+                Some(AstrometricOrbit::from_thiele_innes(
+                    period,
+                    kepler.eccentricity(),
+                    tp,
+                    [x[p], x[p + 1], x[p + 2], x[p + 3]],
+                )?)
+            }
+            None => None,
+        };
+        Ok(AstrometricFit {
+            parameters,
+            values: x,
+            covariance: cov,
+            chi_squared: dot(&z[n..], &z[n..]),
+            points: m,
+            reference: self.reference,
+            orbit,
+        })
+    }
+}
+
+/// An astrometric periodogram: at each trial period, the best fall in
+/// `chi^2` over the grid, with its eccentricity and time of periastron.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AstrometricPeriodogramResult {
+    periods: Vec<f64>,
+    fall: Vec<f64>,
+    eccentricity: Vec<f64>,
+    periastron: Vec<f64>,
+    chi_squared_null: f64,
+}
+
+impl AstrometricPeriodogramResult {
+    /// The trial periods.
+    #[must_use]
+    pub fn periods(&self) -> &[f64] {
+        &self.periods
+    }
+
+    /// At each period, the fall in `chi^2` from the background alone to the
+    /// best orbit on the grid.
+    #[must_use]
+    pub fn delta_chi_squared(&self) -> &[f64] {
+        &self.fall
+    }
+
+    /// At each period, the fall in `chi^2` as a fraction of the background's
+    /// `chi^2`, in `[0, 1]`.
+    #[must_use]
+    pub fn power(&self) -> Vec<f64> {
+        self.fall
+            .iter()
+            .map(|f| f / self.chi_squared_null)
+            .collect()
+    }
+
+    /// At each period, the best trial's eccentricity.
+    #[must_use]
+    pub fn eccentricities(&self) -> &[f64] {
+        &self.eccentricity
+    }
+
+    /// At each period, the best trial's time of periastron.
+    #[must_use]
+    pub fn times_of_periastron(&self) -> &[f64] {
+        &self.periastron
+    }
+
+    /// The `chi^2` of the background alone.
+    #[must_use]
+    pub const fn chi_squared_null(&self) -> f64 {
+        self.chi_squared_null
+    }
+
+    /// The index of the period with the greatest fall in `chi^2`.
+    #[must_use]
+    pub fn best(&self) -> usize {
+        self.fall
+            .iter()
+            .enumerate()
+            .fold((0, f64::NEG_INFINITY), |(bi, bv), (i, &v)| {
+                if v > bv { (i, v) } else { (bi, bv) }
+            })
+            .0
+    }
+}
+
+/// The linear fit of an astrometric orbit and background at one period,
+/// eccentricity and time of periastron, with its covariance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AstrometricFit {
+    parameters: Vec<AstrometricParameter>,
+    values: Vec<f64>,
+    /// Row-major.
+    covariance: Vec<f64>,
+    chi_squared: f64,
+    points: usize,
+    reference: f64,
+    orbit: Option<AstrometricOrbit>,
+}
+
+impl AstrometricFit {
+    /// The parameters fitted, in order.
+    #[must_use]
+    pub fn parameters(&self) -> &[AstrometricParameter] {
+        &self.parameters
+    }
+
+    fn index(&self, p: AstrometricParameter) -> Result<usize, OrbitError> {
+        self.parameters
+            .iter()
+            .position(|&q| q == p)
+            .ok_or(OrbitError::Index)
+    }
+
+    /// A parameter's value.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Index`] for one not fitted.
+    pub fn value(&self, p: AstrometricParameter) -> Result<f64, OrbitError> {
+        Ok(self.values[self.index(p)?])
+    }
+
+    /// A parameter's standard error.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Index`] for one not fitted.
+    pub fn standard_error(&self, p: AstrometricParameter) -> Result<f64, OrbitError> {
+        let i = self.index(p)?;
+        Ok(self.covariance[i * self.values.len() + i].sqrt())
+    }
+
+    /// The covariance of two parameters.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Index`] for one not fitted.
+    pub fn covariance(
+        &self,
+        p: AstrometricParameter,
+        q: AstrometricParameter,
+    ) -> Result<f64, OrbitError> {
+        let (i, j) = (self.index(p)?, self.index(q)?);
+        Ok(self.covariance[i * self.values.len() + j])
+    }
+
+    /// The orbit; `None` for a fit of the background alone.
+    #[must_use]
+    pub const fn orbit(&self) -> Option<&AstrometricOrbit> {
+        self.orbit.as_ref()
+    }
+
+    /// The reference time of the offsets and proper motion.
+    #[must_use]
+    pub const fn reference_time(&self) -> f64 {
+        self.reference
+    }
+
+    /// `chi^2`.
+    #[must_use]
+    pub const fn chi_squared(&self) -> f64 {
+        self.chi_squared
+    }
+
+    /// The number of measurements.
+    #[must_use]
+    pub const fn points(&self) -> usize {
+        self.points
+    }
+
+    /// The covariance of the Campbell elements `(a, i, w, W)` (row-major,
+    /// four by four), from the Thiele-Innes constants' to first order; `None`
+    /// for an orbit seen face-on or edge-on to rounding, where the angles are
+    /// not defined, or for a fit of the background alone.
+    #[must_use]
+    pub fn campbell_covariance(&self) -> Option<[f64; 16]> {
+        let [a, b, f, g] = self.orbit?.thiele_innes;
+        let (u1, u2) = (a + g, b - f);
+        let (w1, w2) = (a - g, -(b + f));
+        let p = u1.hypot(u2);
+        let q = w1.hypot(w2);
+        if !(p > 0.0 && q > 0.0) {
+            return None;
+        }
+        // Gradients in (A, B, F, G) of p, q and of w + W, w - W.
+        let dp = [u1 / p, u2 / p, -u2 / p, u1 / p];
+        let dq = [w1 / q, -w2 / q, -w2 / q, -w1 / q];
+        let ds = [-u2 / (p * p), u1 / (p * p), -u1 / (p * p), -u2 / (p * p)];
+        let dd = [-w2 / (q * q), -w1 / (q * q), -w1 / (q * q), w2 / (q * q)];
+        let root = (p * q).sqrt();
+        let mut jac = [[0.0; 4]; 4];
+        for k in 0..4 {
+            jac[0][k] = 0.5 * (dp[k] + dq[k]);
+            jac[1][k] = (p * dq[k] - q * dp[k]) / ((p + q) * root);
+            jac[2][k] = 0.5 * (ds[k] + dd[k]);
+            jac[3][k] = 0.5 * (ds[k] - dd[k]);
+        }
+        let n = self.values.len();
+        let o = n - 4;
+        let mut out = [0.0; 16];
+        for r in 0..4 {
+            for c in 0..4 {
+                let mut sum = 0.0;
+                for k in 0..4 {
+                    for l in 0..4 {
+                        sum += jac[r][k] * self.covariance[(o + k) * n + o + l] * jac[c][l];
+                    }
+                }
+                out[r * 4 + c] = sum;
+            }
+        }
+        Some(out)
+    }
+}

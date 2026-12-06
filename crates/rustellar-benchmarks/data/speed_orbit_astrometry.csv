@@ -1,0 +1,6 @@
+case,package,seconds
+astrometry positions,numpy 2.4.3,0.698049999999057
+background positions,htof 1.2.1,0.00030796499999269144
+astrometry along_scan,numpy 2.4.3,0.7308681000031356
+astrometry faint,numpy 2.4.3,0.8937002000020584
+background faint,htof 1.2.1,0.0006511200000022655

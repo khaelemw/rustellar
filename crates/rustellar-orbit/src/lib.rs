@@ -17,6 +17,13 @@
 //! - [`Joker`]: The Joker (Price-Whelan et al. 2017): the posterior of an
 //!   orbit from a few velocities, however multimodal, by rejection sampling
 //!   with `K`, the offsets and a trend marginalised under [`JokerPrior`].
+//! - [`AstrometricPeriodogram`]: astrometric orbits from positions or
+//!   along-scan measurements ([`Astrometry`]): at each trial period,
+//!   eccentricity and time of periastron, the fall in `chi^2` with the
+//!   Thiele-Innes constants and the linear background (offsets, proper
+//!   motion, acceleration, parallax) fitted exactly;
+//!   [`AstrometricPeriodogram::fit`] at one trial, with the covariance;
+//!   [`AstrometricOrbit`] between Thiele-Innes and Campbell elements.
 //!
 //! Angles are in radians. Nothing here is tied to an instrument or a
 //! catalogue.
@@ -36,6 +43,7 @@
 //! # Ok::<(), rustellar_orbit::OrbitError>(())
 //! ```
 
+mod astrometry;
 mod error;
 mod joker;
 mod kepler;
@@ -47,6 +55,10 @@ mod rv;
 #[cfg(test)]
 mod tests;
 
+pub use astrometry::{
+    AstrometricFit, AstrometricOrbit, AstrometricParameter, AstrometricPeriodogram,
+    AstrometricPeriodogramResult, Astrometry, Motion,
+};
 pub use error::OrbitError;
 pub use joker::{Joker, JokerPrior, JokerSample, JokerSamples, PriorSample};
 pub use kepler::{Anomalies, Kepler};
