@@ -243,6 +243,7 @@ pub(crate) fn covariance(jac: &[f64], m: usize, n: usize) -> Option<Vec<f64>> {
 
 /// A Householder QR kept as its reflectors, to apply `Q` and `Q^T` to any
 /// vector and solve with `R`.
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Householder {
     m: usize,
     n: usize,

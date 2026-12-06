@@ -16,7 +16,7 @@
 //! | `mcmc` | [`mcmc`] | Ensemble Markov chain Monte Carlo and transit posteriors |
 //! | `vet` | [`vet`] | Vetting candidates: aliases, odd and even depths, coverage |
 //! | `orbit` | [`orbit`] | Keplerian orbits: Kepler's equation, radial-velocity models, fits, The Joker and astrometric orbits |
-//! | `joint` | [`joint`] | Joint radial-velocity and transit posteriors |
+//! | `joint` | [`joint`] | Joint radial-velocity, transit and astrometric posteriors |
 //! | `full` | | Every tool |
 //! | `cuda` | | The `bls` and `tls` searches on an NVIDIA GPU where there is one (Rust 1.88 or later) |
 //!

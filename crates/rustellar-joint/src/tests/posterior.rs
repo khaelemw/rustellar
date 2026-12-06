@@ -6,7 +6,9 @@ use rustellar_mcmc::transit::Prior;
 use rustellar_model::{
     ImpactParameter, LimbDarkening, RadiusRatio, ScaledSemiMajorAxis, TransitParams,
 };
-use rustellar_orbit::{Orbit, RvData};
+use rustellar_orbit::{
+    AstrometricLikelihood, AstrometricOrbit, AstrometricPeriodogram, Astrometry, Orbit, RvData,
+};
 
 use crate::{Coordinate, JointError, JointParams, JointPosterior};
 
@@ -25,6 +27,7 @@ fn truth() -> JointParams {
         offsets: vec![5.0, -3.0],
         jitters: vec![0.0, 2.0],
         trend: 0.01,
+        ..Default::default()
     }
 }
 
@@ -247,4 +250,132 @@ fn walkers_inside_and_reproducible() {
     assert!(a.iter().all(|w| p.log_probability(w).is_finite()));
     assert_eq!(a, p.walkers(&x, &scale, 30, 4).unwrap());
     assert_eq!(p.walkers(&x[1..], &scale, 3, 1), Err(JointError::Lengths));
+}
+
+/// Two-dimensional positions over 1,000 days with an offset and a proper
+/// motion, and a small wobble.
+fn astrometry() -> AstrometricLikelihood {
+    let time: Vec<f64> = (0..30).map(|i| 33.0 * f64::from(i) + 0.5).collect();
+    let ra: Vec<f64> = time
+        .iter()
+        .map(|t| 1.0 + 0.001 * t + 0.1 * (t / 50.0).sin())
+        .collect();
+    let dec: Vec<f64> = time.iter().map(|t| -2.0 + 0.1 * (t / 50.0).cos()).collect();
+    let data = Astrometry::positions(time, &ra, &dec, &[0.05; 30], &[0.07; 30], None).unwrap();
+    AstrometricPeriodogram::new(data)
+        .unwrap()
+        .likelihood()
+        .unwrap()
+}
+
+fn with_astrometry() -> JointPosterior {
+    JointPosterior::new()
+        .with_velocities(rv(12, 0.0), true)
+        .unwrap()
+        .with_astrometry(astrometry())
+        .unwrap()
+}
+
+fn astrometric_truth() -> JointParams {
+    JointParams {
+        mid_time: 3.0,
+        period: 300.0,
+        eccentricity: 0.3,
+        argument_of_periastron: 2.0,
+        semi_amplitude: 20.0,
+        offsets: vec![1.0],
+        jitters: vec![2.0],
+        astrometric_semi_major_axis: 0.1,
+        cos_inclination: -0.4,
+        ascending_node: 1.0,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn astrometry_adds_its_coordinates_and_excludes_light_curves() {
+    let p = with_astrometry();
+    let names: Vec<String> = p.coordinates().iter().map(|c| c.name()).collect();
+    assert_eq!(
+        names,
+        [
+            "t0",
+            "period",
+            "sqrt_e_cos_w",
+            "sqrt_e_sin_w",
+            "K",
+            "offset_0",
+            "jitter_0",
+            "alpha",
+            "cos_i",
+            "node"
+        ]
+    );
+    assert_eq!(
+        p.clone().with_light_curve(&lc(1.0), 0, None).unwrap_err(),
+        JointError::Inclination
+    );
+    let transit = JointPosterior::new()
+        .with_light_curve(&lc(1.0), 0, None)
+        .unwrap();
+    assert_eq!(
+        transit.with_astrometry(astrometry()).unwrap_err(),
+        JointError::Inclination
+    );
+}
+
+#[test]
+fn astrometric_log_likelihood_is_the_orbits() {
+    let p = with_astrometry();
+    let truth = astrometric_truth();
+    let x = p.point(&truth).unwrap();
+    let ll = p.log_likelihoods(&x).unwrap();
+    let tp = Orbit::new(300.0, 1.0, 0.3, 2.0, 3.0)
+        .unwrap()
+        .time_of_periastron();
+    let orbit =
+        AstrometricOrbit::from_campbell(300.0, 0.3, tp, 0.1, (-0.4f64).acos(), 2.0, 1.0).unwrap();
+    assert_eq!(ll.astrometry, Some(astrometry().log_likelihood(&orbit)));
+    assert_eq!(ll.total(), ll.velocities[0] + ll.astrometry.unwrap());
+    // The node is periodic; alpha and cos i are bounded.
+    let mut turned = x.clone();
+    turned[9] += TAU;
+    let again = p.log_likelihoods(&turned).unwrap().astrometry.unwrap();
+    assert!((again - ll.astrometry.unwrap()).abs() < 1e-9);
+    for (i, v) in [(7, -0.1), (8, 1.01), (8, -1.01)] {
+        let mut y = x.clone();
+        y[i] = v;
+        assert_eq!(p.log_probability(&y), f64::NEG_INFINITY);
+    }
+    assert!((p.inclination(&x).unwrap() - (-0.4f64).acos().to_degrees()).abs() < 1e-12);
+}
+
+#[test]
+fn orbital_parallax_and_mass_from_astrometry() {
+    // Jupiter round the Sun at 10 parsecs (0.1 arcsec of parallax), seen at
+    // 60 degrees: the star's orbit is a m / (M + m).
+    let (mu_star, mu_jup) = (1.327_124_4e20, 1.266_865_3e17);
+    let au = 1.495_978_707e11;
+    let period = 4332.59;
+    let seconds = period * 86_400.0;
+    let a = (mu_star + mu_jup) * (seconds / TAU).powi(2);
+    let a = a.cbrt();
+    let a_star = a * mu_jup / (mu_star + mu_jup);
+    let sin_i = 60f64.to_radians().sin();
+    let k = TAU * a_star * sin_i / seconds;
+    let p = with_astrometry();
+    let x = p
+        .point(&JointParams {
+            period,
+            eccentricity: 0.0,
+            semi_amplitude: k,
+            astrometric_semi_major_axis: 100.0 * a_star / au,
+            cos_inclination: 0.5,
+            ..astrometric_truth()
+        })
+        .unwrap();
+    assert!((p.orbital_parallax(&x).unwrap() - 100.0).abs() < 1e-11);
+    let m = p.planet_mass(&x, 1.0).unwrap();
+    assert!((m - mu_jup / 3.986_004e14).abs() < 1e-9 * m, "{m}");
+    assert!(posterior().orbital_parallax(&x).is_none());
 }

@@ -28,4 +28,6 @@ Initial release: Kepler's equation, radial-velocity orbits and fits, The Joker, 
   astrometric orbits from positions or along-scan measurements, a
   periodogram over the Thiele-Innes constants and a linear background, the
   linear fit with its covariance, and Campbell elements.
+- `AstrometricLikelihood` (from `AstrometricPeriodogram::likelihood`): an
+  astrometric orbit's log-likelihood with the background marginalised.
 - `OrbitError::Correlation` and `OrbitError::Degenerate`.

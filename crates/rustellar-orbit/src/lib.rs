@@ -56,8 +56,8 @@ mod rv;
 mod tests;
 
 pub use astrometry::{
-    AstrometricFit, AstrometricOrbit, AstrometricParameter, AstrometricPeriodogram,
-    AstrometricPeriodogramResult, Astrometry, Motion,
+    AstrometricFit, AstrometricLikelihood, AstrometricOrbit, AstrometricParameter,
+    AstrometricPeriodogram, AstrometricPeriodogramResult, Astrometry, Motion,
 };
 pub use error::OrbitError;
 pub use joker::{Joker, JokerPrior, JokerSample, JokerSamples, PriorSample};

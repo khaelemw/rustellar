@@ -1,5 +1,5 @@
-//! The joint posterior of one orbit from light curves and radial
-//! velocities.
+//! The joint posterior of one orbit from light curves, radial velocities
+//! and astrometry.
 
 use std::cell::RefCell;
 use std::f64::consts::{PI, TAU};
@@ -11,7 +11,7 @@ use rustellar_model::{
     Exposure, ImpactParameter, LimbDarkening, RadiusRatio, ScaledSemiMajorAxis, TransitModel,
     TransitParams,
 };
-use rustellar_orbit::{Orbit, RvData};
+use rustellar_orbit::{AstrometricLikelihood, AstrometricOrbit, Orbit, RvData};
 
 use crate::JointError;
 
@@ -26,6 +26,8 @@ const SECONDS_PER_DAY: f64 = 86_400.0;
 /// 2015 Resolution B3), for the planet's mass.
 const GM_SUN: f64 = 1.327_124_4e20;
 const GM_EARTH: f64 = 3.986_004e14;
+/// The astronomical unit, m (IAU 2012 Resolution B2).
+const AU: f64 = 1.495_978_707e11;
 
 /// One coordinate of a [`JointPosterior`]'s samples.
 ///
@@ -66,12 +68,22 @@ pub enum Coordinate {
     Jitter(usize),
     /// A linear trend in the velocities, per day from the reference time.
     Trend,
+    /// The semi-major axis of the star's (photocentre's) orbit on the sky,
+    /// in the astrometry's units, above 0.
+    AstrometricSemiMajorAxis,
+    /// The cosine of the inclination, from -1 to 1 (uniform in it is
+    /// isotropic): below 0 the star moves clockwise on the sky.
+    CosInclination,
+    /// The longitude of the ascending node, the node where the star moves
+    /// away from the observer, in radians; any value, taken modulo `2 pi`.
+    AscendingNode,
 }
 
 impl Coordinate {
     /// A short name: `t0`, `period`, `sqrt_e_cos_w`, `sqrt_e_sin_w`, `k`,
     /// `a_rs`, `b`, `q1_<band>`, `q2_<band>`, `baseline_<curve>`, `K`,
-    /// `offset_<dataset>`, `jitter_<dataset>` or `trend`.
+    /// `offset_<dataset>`, `jitter_<dataset>`, `trend`, `alpha`, `cos_i` or
+    /// `node`.
     #[must_use]
     pub fn name(self) -> String {
         match self {
@@ -89,6 +101,9 @@ impl Coordinate {
             Self::Offset(i) => format!("offset_{i}"),
             Self::Jitter(i) => format!("jitter_{i}"),
             Self::Trend => "trend".to_owned(),
+            Self::AstrometricSemiMajorAxis => "alpha".to_owned(),
+            Self::CosInclination => "cos_i".to_owned(),
+            Self::AscendingNode => "node".to_owned(),
         }
     }
 }
@@ -99,8 +114,8 @@ impl Coordinate {
 /// velocities' without velocity data; `limb_darkening` holds `(q1, q2)` per
 /// band, `baselines` one per light curve, `offsets` and `jitters` one per
 /// velocity dataset (a jitter that is not sampled is held at its value
-/// here).
-#[derive(Debug, Clone, PartialEq)]
+/// here). The astrometric orbit's are ignored without astrometry.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct JointParams {
     /// The time of mid-transit (inferior conjunction), in days.
     pub mid_time: f64,
@@ -128,6 +143,13 @@ pub struct JointParams {
     pub jitters: Vec<f64>,
     /// Per day from the reference time.
     pub trend: f64,
+    /// The star's (photocentre's) orbit's semi-major axis on the sky, in
+    /// the astrometry's units.
+    pub astrometric_semi_major_axis: f64,
+    /// The cosine of the inclination, from the astrometry.
+    pub cos_inclination: f64,
+    /// The longitude of the ascending node, in radians.
+    pub ascending_node: f64,
 }
 
 /// One light curve, ready to score.
@@ -155,22 +177,38 @@ pub struct LogLikelihoods {
     pub light_curves: Vec<f64>,
     /// One per velocity dataset.
     pub velocities: Vec<f64>,
+    /// The astrometry's, its background marginalised; `None` without
+    /// astrometry.
+    pub astrometry: Option<f64>,
 }
 
 impl LogLikelihoods {
     /// The sum over every dataset.
     #[must_use]
     pub fn total(&self) -> f64 {
-        self.light_curves.iter().sum::<f64>() + self.velocities.iter().sum::<f64>()
+        self.light_curves.iter().sum::<f64>()
+            + self.velocities.iter().sum::<f64>()
+            + self.astrometry.unwrap_or(0.0)
     }
 }
 
-/// The joint posterior of one planet's orbit from light curves and radial
-/// velocities: the period, time of mid-transit, eccentricity and argument
-/// of periastron shared; the transit's shape (`k`, `a / R*`, `b`) shared by
-/// every light curve, with limb darkening per band and a baseline per
-/// curve; the velocities' semi-amplitude shared, with an offset and
-/// optionally a jitter per dataset, and optionally a linear trend.
+/// The joint posterior of one planet's orbit from light curves, radial
+/// velocities and astrometry: the period, time of mid-transit (inferior
+/// conjunction), eccentricity and argument of periastron shared; the
+/// transit's shape (`k`, `a / R*`, `b`) shared by every light curve, with
+/// limb darkening per band and a baseline per curve; the velocities'
+/// semi-amplitude shared, with an offset and optionally a jitter per
+/// dataset, and optionally a linear trend; the star's orbit on the sky
+/// (semi-major axis, inclination and ascending node) with its background
+/// marginalised ([`AstrometricLikelihood`]).
+///
+/// The astrometric orbit takes the velocities' `w`, the star's: the
+/// position is `x = r (cos(w + f) cos W - sin(w + f) sin W cos i)` north
+/// and `y = r (cos(w + f) sin W + sin(w + f) cos W cos i)` east (the
+/// Thiele-Innes constants of [`AstrometricOrbit`]), and the star recedes
+/// as `z = r sin(w + f) sin i` grows, as its velocity
+/// `K (cos(w + f) + e cos w)` has it. Light curves and astrometry do not
+/// go together: each gives the inclination.
 ///
 /// The log-likelihood is normalised (Gaussian errors, the light curves'
 /// errors as given, the velocities' inflated by their jitter); the priors
@@ -208,6 +246,7 @@ impl LogLikelihoods {
 ///     offsets: vec![0.0],
 ///     jitters: vec![1.0],
 ///     trend: 0.0,
+///     ..JointParams::default()
 /// };
 /// let x = posterior.point(&truth)?;
 /// assert!(posterior.log_probability(&x).is_finite());
@@ -217,6 +256,7 @@ impl LogLikelihoods {
 pub struct JointPosterior {
     curves: Vec<Curve>,
     velocities: Vec<Velocities>,
+    astrometry: Option<AstrometricLikelihood>,
     trend: bool,
     circular: bool,
     reference: Option<f64>,
@@ -241,7 +281,7 @@ impl JointPosterior {
     /// # Errors
     ///
     /// [`JointError::Band`] for a band more than one past the highest so
-    /// far.
+    /// far, [`JointError::Inclination`] with astrometry.
     pub fn with_light_curve(
         mut self,
         lc: &LightCurve,
@@ -250,6 +290,9 @@ impl JointPosterior {
     ) -> Result<Self, JointError> {
         if band > self.bands() {
             return Err(JointError::Band);
+        }
+        if self.astrometry.is_some() {
+            return Err(JointError::Inclination);
         }
         let times = lc.time().to_vec();
         let model = match exposure {
@@ -280,6 +323,26 @@ impl JointPosterior {
     /// None at present; the result leaves room for checks.
     pub fn with_velocities(mut self, data: RvData, jitter: bool) -> Result<Self, JointError> {
         self.velocities.push(Velocities { data, jitter });
+        self.update();
+        Ok(self)
+    }
+
+    /// The star's astrometry, its times in days on the velocities' time
+    /// scale; it replaces any given before. From
+    /// [`AstrometricPeriodogram::likelihood`](rustellar_orbit::AstrometricPeriodogram::likelihood),
+    /// which sets the background (offsets, proper motion, parallax).
+    ///
+    /// # Errors
+    ///
+    /// [`JointError::Inclination`] with light curves.
+    pub fn with_astrometry(
+        mut self,
+        likelihood: AstrometricLikelihood,
+    ) -> Result<Self, JointError> {
+        if !self.curves.is_empty() {
+            return Err(JointError::Inclination);
+        }
+        self.astrometry = Some(likelihood);
         self.update();
         Ok(self)
     }
@@ -395,6 +458,13 @@ impl JointPosterior {
                 out.push(Coordinate::Trend);
             }
         }
+        if self.astrometry.is_some() {
+            out.extend([
+                Coordinate::AstrometricSemiMajorAxis,
+                Coordinate::CosInclination,
+                Coordinate::AscendingNode,
+            ]);
+        }
         out
     }
 
@@ -445,6 +515,9 @@ impl JointPosterior {
             Coordinate::Offset(j) => p.offsets.get(j).copied().unwrap_or(f64::NAN),
             Coordinate::Jitter(j) => p.jitters.get(j).copied().unwrap_or(f64::NAN),
             Coordinate::Trend => p.trend,
+            Coordinate::AstrometricSemiMajorAxis => p.astrometric_semi_major_axis,
+            Coordinate::CosInclination => p.cos_inclination,
+            Coordinate::AscendingNode => p.ascending_node,
         }
     }
 
@@ -489,6 +562,9 @@ impl JointPosterior {
             offsets: vec![0.0; self.velocities.len()],
             jitters: vec![0.0; self.velocities.len()],
             trend: 0.0,
+            astrometric_semi_major_axis: 0.0,
+            cos_inclination: 0.0,
+            ascending_node: 0.0,
         };
         let (mut sc, mut ss) = (0.0, 0.0);
         let held = self.held.iter().copied();
@@ -517,6 +593,9 @@ impl JointPosterior {
                 Coordinate::Offset(j) => p.offsets[j] = v,
                 Coordinate::Jitter(j) => p.jitters[j] = v,
                 Coordinate::Trend => p.trend = v,
+                Coordinate::AstrometricSemiMajorAxis => p.astrometric_semi_major_axis = v,
+                Coordinate::CosInclination => p.cos_inclination = v,
+                Coordinate::AscendingNode => p.ascending_node = v.rem_euclid(TAU),
             }
         }
         if !self.circular {
@@ -546,6 +625,11 @@ impl JointPosterior {
         }
         if !self.velocities.is_empty()
             && !(p.semi_amplitude >= 0.0 && p.jitters.iter().all(|&s| s >= 0.0))
+        {
+            return None;
+        }
+        if self.astrometry.is_some()
+            && !(p.astrometric_semi_major_axis > 0.0 && (-1.0..=1.0).contains(&p.cos_inclination))
         {
             return None;
         }
@@ -664,9 +748,32 @@ impl JointPosterior {
                 })
                 .collect()
         };
+        let astrometry = self.astrometry.as_ref().map(|likelihood| {
+            // The time of periastron from conjunction (any K will do).
+            let orbit = Orbit::new(
+                p.period,
+                1.0,
+                p.eccentricity,
+                p.argument_of_periastron,
+                p.mid_time,
+            )
+            .and_then(|o| {
+                AstrometricOrbit::from_campbell(
+                    p.period,
+                    p.eccentricity,
+                    o.time_of_periastron(),
+                    p.astrometric_semi_major_axis,
+                    p.cos_inclination.acos(),
+                    p.argument_of_periastron,
+                    p.ascending_node,
+                )
+            });
+            orbit.map_or(f64::NEG_INFINITY, |o| likelihood.log_likelihood(&o))
+        });
         LogLikelihoods {
             light_curves,
             velocities,
+            astrometry,
         }
     }
 
@@ -677,11 +784,18 @@ impl JointPosterior {
         Some(density(&p))
     }
 
-    /// The orbit's inclination at `x`, in degrees, from `cos i = (b / a)
-    /// (1 + e sin w) / (1 - e^2)`.
+    /// The orbit's inclination at `x`, in degrees: the astrometry's, from 0
+    /// to 180, or the transit's, from `cos i = (b / a) (1 + e sin w) /
+    /// (1 - e^2)`. `None` with neither.
     #[must_use]
     pub fn inclination(&self, x: &[f64]) -> Option<f64> {
         let p = self.params_at(x)?;
+        if self.astrometry.is_some() {
+            return Some(p.cos_inclination.acos().to_degrees());
+        }
+        if self.curves.is_empty() {
+            return None;
+        }
         let e = p.eccentricity;
         let cos_i = p.impact_parameter / p.semi_major_axis
             * e.mul_add(p.argument_of_periastron.sin(), 1.0)
@@ -693,11 +807,11 @@ impl JointPosterior {
     /// `stellar_mass` solar masses and velocities in m/s: the root of
     /// `(m sin i)^3 / (M + m)^2 = P K^3 (1 - e^2)^(3/2) / (2 pi G)`, with
     /// the nominal `GM` of the Sun and Earth. `None` without light curves
-    /// (no inclination) or velocities, or for a stellar mass that is not
-    /// positive.
+    /// or astrometry (no inclination) or without velocities, or for a
+    /// stellar mass that is not positive.
     #[must_use]
     pub fn planet_mass(&self, x: &[f64], stellar_mass: f64) -> Option<f64> {
-        if self.curves.is_empty()
+        if (self.curves.is_empty() && self.astrometry.is_none())
             || self.velocities.is_empty()
             || stellar_mass.is_nan()
             || stellar_mass <= 0.0
@@ -724,6 +838,29 @@ impl JointPosterior {
             }
         }
         Some(mu / GM_EARTH)
+    }
+
+    /// The parallax at `x` from the orbit alone, in the astrometry's units:
+    /// the astrometric semi-major axis over the star's in AU, `a sin i = K
+    /// P sqrt(1 - e^2) / (2 pi)` (`K` in m/s). For a companion that gives
+    /// no light, so the photocentre is the star; to compare with the
+    /// astrometry's own parallax. `None` without velocities and astrometry,
+    /// or seen face-on.
+    #[must_use]
+    pub fn orbital_parallax(&self, x: &[f64]) -> Option<f64> {
+        if self.velocities.is_empty() || self.astrometry.is_none() {
+            return None;
+        }
+        let p = self.params_at(x)?;
+        let c = p.cos_inclination;
+        let sin_i = ((1.0 - c) * (1.0 + c)).sqrt();
+        if sin_i == 0.0 {
+            return None;
+        }
+        let e = p.eccentricity;
+        let root = ((1.0 - e) * (1.0 + e)).sqrt();
+        let a_sin_i = p.semi_amplitude * p.period * SECONDS_PER_DAY * root / TAU;
+        Some(p.astrometric_semi_major_axis * AU * sin_i / a_sin_i)
     }
 
     /// `walkers` starting points about `centre`, each coordinate spread

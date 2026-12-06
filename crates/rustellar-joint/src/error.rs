@@ -30,6 +30,9 @@ pub enum JointError {
     Lengths,
     /// Too few starting points fell inside the posterior's support.
     Walkers,
+    /// Astrometry and light curves together: each gives the inclination,
+    /// which this posterior does not reconcile.
+    Inclination,
 }
 
 impl fmt::Display for JointError {
@@ -41,6 +44,10 @@ impl fmt::Display for JointError {
             Self::Prior => write!(f, "a prior's parameters are not valid"),
             Self::Lengths => write!(f, "values do not match the coordinates or data in number"),
             Self::Walkers => write!(f, "too few starting points fell inside the support"),
+            Self::Inclination => write!(
+                f,
+                "astrometry and light curves both give the inclination: use one or the other"
+            ),
         }
     }
 }

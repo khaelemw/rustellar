@@ -1,8 +1,8 @@
 # rustellar-joint
 
-Joint radial-velocity and transit posteriors in pure Rust: one planet's
-orbit from light curves and radial velocities together, sampled by
-ensemble MCMC.
+Joint radial-velocity, transit and astrometric posteriors in pure Rust:
+one companion's orbit from light curves or astrometry and radial
+velocities together, sampled by ensemble MCMC.
 
 Part of [rustellar](https://github.com/khaelemw/rustellar). Use it on its own, or through the
 `rustellar` crate with the `joint` feature.
@@ -30,6 +30,11 @@ posterior, built from `rustellar-model`'s transit model and
 `rustellar-orbit`'s radial-velocity model on one shared orbit, for
 `rustellar-mcmc`'s samplers.
 
+Astrometry does the same for companions that do not transit: the star's
+orbit on the sky gives the inclination (and which way the star goes
+round), so with the velocities the true mass; and its size against `K`
+gives the distance from the orbit alone, to set against the parallax.
+
 ## What it does
 
 - `JointPosterior`: the posterior from any number of light curves and
@@ -43,6 +48,13 @@ posterior, built from `rustellar-model`'s transit model and
     the model averaged over each exposure.
   - Velocities: `K` shared; an offset per dataset and optionally a jitter
     (added in quadrature to the errors); optionally a linear trend.
+  - Astrometry (`with_astrometry`, one dataset of positions or along-scan
+    measurements, in place of light curves): the star's (photocentre's)
+    orbit on the sky, its semi-major axis, `cos i` (isotropic when
+    uniform) and the ascending node, with the velocities' `w`. Its
+    background (offsets, proper motion, an acceleration, the parallax) is
+    marginalised exactly by `rustellar-orbit`'s `AstrometricLikelihood`, so
+    it adds three coordinates, not eight.
   - Flat priors within each coordinate's range unless set (`Prior` from
     `rustellar-mcmc`), a normal prior on the star's density, and any
     coordinate held fixed.
@@ -50,10 +62,12 @@ posterior, built from `rustellar-model`'s transit model and
     jitter is fitted correctly.
 - `JointParams`: every parameter at one point, to and from the sampled
   coordinates (`point`, `params_at`).
-- Derived at any point: the star's density, the inclination, and the
-  planet's mass from `K`, the period, `e` and the inclination for a given
-  stellar mass (the mass function solved exactly, not in the small-mass
-  limit).
+- Derived at any point: the star's density, the inclination (the
+  transit's or the astrometry's), the planet's mass from `K`, the period,
+  `e` and the inclination for a given stellar mass (the mass function
+  solved exactly, not in the small-mass limit), and with astrometry the
+  orbital parallax (the astrometric semi-major axis over the star's orbit
+  in AU from `K`).
 - `walkers`: starting points about a centre, all inside the support.
 
 ```rust
@@ -101,10 +115,44 @@ of any percentile in zeus's sigma, beyond zeus's own chains' spread:
 The test passes below 0.15 and 0.3. The chain takes about 9 seconds on 8
 threads.
 
+### Astrometry with velocities
+
+The log-likelihood at 300 points about the truth of a synthetic star with
+a dark companion (40 two-dimensional positions with correlated errors,
+parallax and proper motion; 40 velocities from two instruments;
+`tests/astrometry.rs`), against the exact value (mpmath, 40 digits; the
+astrometric orbit from its three-dimensional geometry rather than
+Thiele-Innes constants, the background solved from the normal
+equations):
+
+| Worst error | rustellar-joint | Reference |
+|---|--:|--:|
+| Astrometry, in `ln L` | 7.1e-14 | 2.1e-13 (numpy 2.4.3, `lstsq`) |
+| Velocities, relative | 2.0e-14 | 1.3e-13 (exoplanet-core) |
+
+The reference script also checks the convention numerically: the star's
+motion away from the observer, differentiated, is its radial velocity to
+2.5e-10 of `K`.
+
+The posterior, sampled as above, against zeus 2.5.4 on the same
+log-probability written in numpy and exoplanet-core (eight chains of
+20,000 steps pooled; 11 coordinates, the inclination, the orbital
+parallax and the companion's mass for a star of one solar mass): the
+worst gap of any percentile in zeus's sigma, beyond zeus's own chains'
+spread:
+
+| Worst gap, in sigma | Seed 11 (the test) | Worst of 20 seeds | Median of 20 seeds |
+|---|--:|--:|--:|
+| 16th, 50th and 84th percentiles | 0.021 | 0.027 | 0.014 |
+| 2.5th and 97.5th percentiles | 0.022 | 0.037 | 0.015 |
+
+The test passes below 0.06 and 0.08. The chain takes about 4 seconds on 8
+threads.
+
 ## Speed
 
 One thread, on an AMD Ryzen 7 5700G, Rust 1.99, Python 3.12: the time per
-log-probability evaluation of the posterior above. `cargo validate speed
+log-probability evaluation of the posteriors above. `cargo validate speed
 joint` reruns them.
 
 | Point | rustellar-joint | batman 2.5.1 + exoplanet-core 0.4.0 |
@@ -112,12 +160,20 @@ joint` reruns them.
 | The truth | 56.6 µs | 100.8 µs |
 | About the truth | 55.4 µs | 154.3 µs |
 
+With astrometry:
+
+| Point | rustellar-joint | numpy 2.4.3 + exoplanet-core 0.4.0 |
+|---|--:|--:|
+| The truth | 9.9 µs | 368.6 µs |
+| About the truth | 9.8 µs | 376.4 µs |
+
 ## References
 
 - Eastman, J., Gaudi, B. S., & Agol, E. 2013, PASP, 125, 83
 - Kipping, D. M. 2013, MNRAS, 435, 2152
 - Kreidberg, L. 2015, PASP, 127, 1161 (batman)
 - Winn, J. N. 2010, in Exoplanets, ed. S. Seager (Univ. of Arizona Press)
+- Wright, J. T., & Howard, A. W. 2009, ApJS, 182, 205
 - Karamanis, M., Beutler, F., & Peacock, J. A. 2021, MNRAS, 508, 3589 (zeus)
 
 ## License

@@ -238,7 +238,7 @@ pub const SUITES: [Suite; 31] = [
     ),
     speed(
         "joint",
-        "the joint log-probability against batman with exoplanet-core",
+        "the joint log-probabilities against batman, numpy and exoplanet-core",
         0.1,
     ),
 ];
@@ -456,7 +456,15 @@ fn speed_report(name: &str, threads: NonZeroUsize) -> String {
             &mcmc::run(&mcmc::light_curve(), threads, mcmc::RUN),
             &references(mcmc::reference()),
         ),
-        "joint" => joint::report(&joint::run(7), &references(joint::reference())),
+        "joint" => format!(
+            "{}
+{}",
+            joint::report(&joint::run(7), &references(joint::reference())),
+            joint::astrometry_report(
+                &joint::run_astrometry(7),
+                &references(joint::astrometry_reference())
+            )
+        ),
         "orbit" => {
             let kepler = orbit::report(&orbit::run(7), &references(orbit::reference()));
             let rv = orbit::rv_report(

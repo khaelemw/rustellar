@@ -102,6 +102,12 @@ and faster than the common solvers.
   - `fit` at one trial and `fit_background` with no orbit
     (`AstrometricFit`): every linear parameter with its covariance, by QR,
     and the Campbell elements' covariance propagated from it.
+  - `likelihood` (`AstrometricLikelihood`): the log-likelihood of any
+    orbit with the background marginalised exactly (flat priors), for
+    sampling an orbit's posterior (as `rustellar-joint` does with radial
+    velocities). A background fitted once is taken off the measurements as
+    given, in double-double, before whitening; each orbit then costs one
+    projection through the background's QR.
   - `AstrometricOrbit`: Thiele-Innes constants to and from Campbell
     elements (`a`, `i`, `w`, `W`), through `A + G`, `B - F`, `A - G` and
     `B + F`, so the inclination is exact face-on and edge-on; and the
@@ -234,6 +240,12 @@ cases):
 
 htof builds its normal matrix in float32; built in float64 its error falls
 to 1.6e-8. The standard errors here are within 1e-5 of the exact ones.
+
+The likelihood's `chi^2` (`AstrometricLikelihood`) at each trial's best
+orbit against the exact `chi^2_0` less the exact fall, worst relative
+error: positions 2.1e-15, along scan 5.1e-14, faint 1.7e-15. Its
+log-likelihood against the exact value in `rustellar-joint`'s tests: 7.1e-14
+in `ln L`, numpy's 2.1e-13.
 
 The offset on eight orbits (`e` from 0 to 0.999, 40 times each), worst
 error over the semi-major axis: this crate 5.6e-16, orvara 1.2.1's
