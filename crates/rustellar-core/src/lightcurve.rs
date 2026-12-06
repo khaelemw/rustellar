@@ -201,6 +201,54 @@ impl LightCurve {
         &self.flux_err
     }
 
+    /// The light curve with its times converted from TCB to TDB, each by
+    /// [`Epoch::tcb_to_tdb`] with the times' zero at Julian date `offset`
+    /// (0 for Julian dates, 2400000.5 for modified ones); flux and errors
+    /// unchanged.
+    ///
+    /// # Errors
+    ///
+    /// [`LightCurveError::NonFinite`] if `offset` is NaN or infinite, and
+    /// [`LightCurveError::NotSorted`] if two times closer than about
+    /// `1e-8` of their size become one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustellar_core::LightCurve;
+    ///
+    /// let tcb = LightCurve::from_days(vec![60_000.0, 60_000.5], vec![1.0, 0.99], vec![1e-3; 2])?;
+    /// let tdb = tcb.tcb_to_tdb(2_400_000.5)?;
+    /// assert!((tcb.time()[0].as_days() - tdb.time()[0].as_days()) * 86_400.0 > 20.0);
+    /// assert_eq!(tdb.flux(), tcb.flux());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn tcb_to_tdb(&self, offset: f64) -> Result<Self, LightCurveError> {
+        self.convert(|t| t.tcb_to_tdb(offset))
+    }
+
+    /// The light curve with its times converted from TDB to TCB, the
+    /// inverse of [`tcb_to_tdb`](Self::tcb_to_tdb).
+    ///
+    /// # Errors
+    ///
+    /// As [`tcb_to_tdb`](Self::tcb_to_tdb).
+    pub fn tdb_to_tcb(&self, offset: f64) -> Result<Self, LightCurveError> {
+        self.convert(|t| t.tdb_to_tcb(offset))
+    }
+
+    fn convert(
+        &self,
+        f: impl Fn(Epoch) -> Result<Epoch, crate::TimeError>,
+    ) -> Result<Self, LightCurveError> {
+        let time = self
+            .time
+            .iter()
+            .map(|&t| f(t).map_err(|_| LightCurveError::NonFinite))
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::new(time, self.flux.clone(), self.flux_err.clone())
+    }
+
     /// Folds the light curve on `period`, with phase 0 at time `t0`.
     ///
     /// Each phase is `((t - t0) / period + 0.5).rem_euclid(1.0) - 0.5`, which
