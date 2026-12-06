@@ -15,7 +15,7 @@ rustellar = { version = "0.1", features = ["joint"] }
 rustellar-joint = "0.1"
 ```
 
-**Status:** unreleased. The API may still change before 1.0.
+**Status:** version 0.1. The API may still change before 1.0.
 
 ## Statement of need
 
