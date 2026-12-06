@@ -55,6 +55,18 @@ impl Eccentric {
         })
     }
 
+    /// The time from mid-transit, in days, at `df` radians of true anomaly
+    /// from conjunction (`|df| < π / 2`), on an orbit of `period` days.
+    pub(crate) fn time_at(&self, df: f64, period: f64) -> f64 {
+        let half = 0.5 * (0.5f64.mul_add(PI, -self.omega) + df);
+        let (sin_half, cos_half) = half.sin_cos();
+        let big_e =
+            2.0 * ((1.0 - self.e).sqrt() * sin_half).atan2((1.0 + self.e).sqrt() * cos_half);
+        let m = (-self.e).mul_add(big_e.sin(), big_e);
+        let dm = (m - self.m0 + PI).rem_euclid(TAU) - PI;
+        dm / TAU * period
+    }
+
     /// The sky-projected separation, in stellar radii, at `dm` radians of
     /// mean anomaly after mid-transit, and whether the planet is in front.
     pub(crate) fn sky(&self, a: f64, dm: f64) -> (f64, bool) {
@@ -112,34 +124,59 @@ pub(crate) fn kepler(m: f64, e: f64) -> f64 {
 /// The times from mid-transit, in days, where the separation in front of
 /// the star first falls to `edge` and last rises past it (`period` in
 /// days), or `None` if it never falls that far: the minimum of the
-/// separation from a scan of the orbit refined by golden sections, then
-/// each crossing by bisection, to the times' rounding.
+/// separation by golden sections from a scan, then each crossing by
+/// bisection, to the times' rounding.
+///
+/// The planet can only be within `edge` of the star's centre while
+/// `r |cos(ω + f)| < edge`, and `r >= a (1 - e)`, so while `f` is within
+/// `asin(edge / (a (1 - e)))` of conjunction: the scan covers just those
+/// times, where the planet is in front, unless the orbit comes that close
+/// everywhere.
 pub(crate) fn crossings(orbit: &Eccentric, a: f64, period: f64, edge: f64) -> Option<(f64, f64)> {
     let z = |dt: f64| {
         let (z, front) = orbit.sky(a, TAU * dt / period);
         if front { z } else { f64::INFINITY }
     };
-    const SCAN: usize = 2048;
-    let spacing = period / SCAN as f64;
-    let at = |i: usize| (i as f64).mul_add(spacing, -0.5 * period);
-    let best = (0..=SCAN)
+    let reach = edge / (a * (1.0 - orbit.e));
+    let (lo, hi, scan) = if reach < 0.9 {
+        let spread = reach.asin();
+        let (lo, hi) = (
+            orbit.time_at(-spread, period),
+            orbit.time_at(spread, period),
+        );
+        // Rounding could leave an end just inside the edge: scan the whole
+        // orbit then.
+        if z(lo) >= edge && z(hi) >= edge {
+            (lo, hi, 64)
+        } else {
+            (-0.5 * period, 0.5 * period, 2048)
+        }
+    } else {
+        (-0.5 * period, 0.5 * period, 2048)
+    };
+    let spacing = (hi - lo) / scan as f64;
+    let at = |i: usize| (i as f64).mul_add(spacing, lo);
+    let best = (0..=scan)
         .min_by(|&i, &j| z(at(i)).total_cmp(&z(at(j))))
         .unwrap_or(0);
     // Golden sections within a spacing either side.
-    let (mut lo, mut hi) = (at(best) - spacing, at(best) + spacing);
+    let (mut left, mut right) = (at(best) - spacing, at(best) + spacing);
     let ratio = 0.5 * (5.0f64.sqrt() - 1.0);
     for _ in 0..200 {
-        let (x1, x2) = ((-ratio).mul_add(hi - lo, hi), ratio.mul_add(hi - lo, lo));
+        let (x1, x2) = (
+            (-ratio).mul_add(right - left, right),
+            ratio.mul_add(right - left, left),
+        );
         if z(x1) <= z(x2) {
-            hi = x2;
+            right = x2;
         } else {
-            lo = x1;
+            left = x1;
         }
-        if hi - lo <= f64::EPSILON * period {
+        if right - left <= f64::EPSILON * period {
             break;
         }
     }
-    let middle = 0.5 * (lo + hi);
+    let middle = 0.5 * (left + right);
     if z(middle) >= edge {
         return None;
     }

@@ -17,6 +17,7 @@ rustellar-bls.workspace = true
 rustellar-core.workspace = true
 rustellar-detrend.workspace = true
 rustellar-fit.workspace = true
+rustellar-joint.workspace = true
 rustellar-ls.workspace = true
 rustellar-mcmc.workspace = true
 rustellar-model.workspace = true

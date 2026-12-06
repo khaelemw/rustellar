@@ -7,7 +7,8 @@ use crate::suites::{self, Measure, SUITES, Settings};
 
 #[test]
 fn the_registry() {
-    assert_eq!(SUITES.len(), 30);
+    assert_eq!(SUITES.len(), 31);
+    assert_eq!(suites::of("joint", Measure::Speed)[0].name, "joint");
     assert_eq!(suites::of("orbit", Measure::Speed)[0].name, "orbit");
     // Names are unique within each measure.
     for s in SUITES {

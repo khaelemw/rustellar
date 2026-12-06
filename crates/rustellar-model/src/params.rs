@@ -10,7 +10,7 @@ mod transit;
 pub use contacts::Contacts;
 pub use limb_darkening::LimbDarkening;
 #[cfg(test)]
-pub(crate) use orbit::{kepler, sin_cos_deg};
+pub(crate) use orbit::{Eccentric, crossings, kepler, sin_cos_deg};
 pub use scalars::{ImpactParameter, RadiusRatio, ScaledSemiMajorAxis};
 #[cfg(test)]
 pub(crate) use transit::Averaging;

@@ -16,6 +16,7 @@
 //! | `mcmc` | [`mcmc`] | Ensemble Markov chain Monte Carlo and transit posteriors |
 //! | `vet` | [`vet`] | Vetting candidates: aliases, odd and even depths, coverage |
 //! | `orbit` | [`orbit`] | Keplerian orbits: Kepler's equation, radial-velocity models, fits, The Joker and astrometric orbits |
+//! | `joint` | [`joint`] | Joint radial-velocity and transit posteriors |
 //! | `full` | | Every tool |
 //! | `cuda` | | The `bls` and `tls` searches on an NVIDIA GPU where there is one (Rust 1.88 or later) |
 //!
@@ -86,6 +87,12 @@ pub use rustellar_mcmc as mcmc;
 #[cfg(feature = "model")]
 #[cfg_attr(docsrs, doc(cfg(feature = "model")))]
 pub use rustellar_model as model;
+
+/// Joint radial-velocity and transit posteriors, from
+/// [`rustellar-joint`](rustellar_joint).
+#[cfg(feature = "joint")]
+#[cfg_attr(docsrs, doc(cfg(feature = "joint")))]
+pub use rustellar_joint as joint;
 
 /// Keplerian orbits, from [`rustellar-orbit`](rustellar_orbit).
 #[cfg(feature = "orbit")]

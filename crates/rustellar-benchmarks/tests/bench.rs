@@ -81,8 +81,8 @@ fn the_suites_each_command_picks() {
     // A crate with no suite of that measure: none.
     assert!(picked(&["accuracy", "model"]).is_empty());
     assert_eq!(picked(&["accuracy"]).len(), 21);
-    assert_eq!(picked(&["speed", "all"]).len(), 9);
-    assert_eq!(picked(&["all", "--quick"]).len(), 30);
+    assert_eq!(picked(&["speed", "all"]).len(), 10);
+    assert_eq!(picked(&["all", "--quick"]).len(), 31);
 }
 
 #[test]

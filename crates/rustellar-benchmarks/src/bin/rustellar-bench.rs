@@ -33,9 +33,9 @@ Commands:
   diff OLD NEW          every table cell that differs between two saved runs
   help                  this text
 
-TARGET is a crate (model, detrend, bls, tls, ls, fit, vet, mcmc) or a
-suite's name from `list`; `all` means every one. A RUN is a version
-saved under results/ (`0.1.0`) or a folder.
+TARGET is a crate (model, detrend, bls, tls, ls, fit, vet, mcmc, orbit,
+joint) or a suite's name from `list`; `all` means every one. A RUN is a
+version saved under results/ (`0.1.0`) or a folder.
 
 Options:
   --quick       a smoke check: 20 curves a set, 8 of the limb-darkened study

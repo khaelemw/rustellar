@@ -4,6 +4,16 @@ All notable changes to this crate are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 0.1.1 - Unreleased
+
+### Changed
+
+- `with_eccentricity` and an eccentric orbit's contacts search for the
+  transit only within the true anomalies where the planet can be over the
+  star (`r |cos(w + f)| < 1 + k` with `r >= a (1 - e)`), not over the
+  whole orbit, scanning 64 points there rather than 2,048 round the orbit,
+  with the same contacts.
+
 ## 0.1.0 - 2026-11-23
 
 Initial release.
