@@ -46,6 +46,7 @@ fn the_tables() {
 
 #[test]
 fn the_times() {
+    assert_eq!(seconds("82 ns"), Some(82e-9));
     assert_eq!(seconds("4.0 µs"), Some(4.0e-6));
     assert_eq!(seconds("0.64 ms"), Some(6.4e-4));
     assert_eq!(seconds("1,200 s"), Some(1200.0));
@@ -271,4 +272,59 @@ fn files_saved_and_loaded() {
     assert_eq!(files[1].1, RUN);
     std::fs::remove_dir_all(&folder).unwrap();
     assert!(load(&folder).is_err());
+}
+
+const REPEATED: &str = "## rustellar-joint speed
+
+| Case | rustellar-joint | numpy |
+|---|--:|--:|
+| truth | 55 µs | 101 µs |
+
+| Case | rustellar-joint | zeus |
+|---|--:|--:|
+| truth | 9.6 µs | 369 µs |
+
+| Case | rustellar-joint | zeus |
+|---|--:|--:|
+| truth | 20 µs | 40 µs |
+";
+
+#[test]
+fn tables_under_one_heading_kept_apart() {
+    let ten = |_: &str| 0.1;
+    // Same heading, rows and first columns: each table is its own cell set.
+    assert!(diff(REPEATED, REPEATED, &ten).is_empty());
+    let slower = REPEATED.replace("| 9.6 µs |", "| 19 µs |");
+    let changes = diff(REPEATED, &slower, &ten);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        changes[0].cell,
+        "rustellar-joint speed [Case, rustellar-joint, zeus] #1 / truth / rustellar-joint"
+    );
+    let last = REPEATED.replace("| 20 µs |", "| 40 µs |");
+    let changes = diff(REPEATED, &last, &ten);
+    assert_eq!(changes.len(), 1);
+    assert!(changes[0].cell.contains("#2"), "{}", changes[0].cell);
+    // A table with a header of its own needs no number.
+    let numpy = REPEATED.replace("| 55 µs |", "| 110 µs |");
+    assert_eq!(
+        diff(REPEATED, &numpy, &ten)[0].cell,
+        "rustellar-joint speed [Case, rustellar-joint, numpy] / truth / rustellar-joint"
+    );
+}
+
+const COLUMNS: &str = "## searches on transits
+
+| Set | bls | P error | tls | P error |
+|---|---|---|---|---|
+| all | 790/1000 | 2.53e-4 | 838/1000 | 1.19e-4 |
+";
+
+#[test]
+fn repeated_columns_kept_apart() {
+    let ten = |_: &str| 0.1;
+    assert!(diff(COLUMNS, COLUMNS, &ten).is_empty());
+    let changes = diff(COLUMNS, &COLUMNS.replace("1.19e-4", "1.5e-4"), &ten);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].cell, "searches on transits / all / P error #2");
 }
