@@ -230,11 +230,16 @@ fn prefixes(tables: &[Table]) -> Vec<String> {
 /// A cell's name: its table's prefix (see [`prefixes`]), its row's name and
 /// its column's header.
 fn key(prefix: &str, table: &Table, row: usize, column: usize) -> String {
-    format!(
-        "{prefix} / {} / {}",
-        row_name(table, row),
-        table.header.get(column).map_or("", String::as_str)
-    )
+    let name = table.header.get(column).map_or("", String::as_str);
+    let same = |c: &usize| table.header.get(*c).is_some_and(|h| h == name);
+    let mut out = format!("{prefix} / {} / {name}", row_name(table, row));
+    // A column whose name repeats in the header (one per search, say) is
+    // numbered after the first.
+    let n = (0..column).filter(same).count();
+    if n > 0 {
+        write!(out, " #{}", n + 1).expect("a string");
+    }
+    out
 }
 
 /// One cell that differs between two saved runs.

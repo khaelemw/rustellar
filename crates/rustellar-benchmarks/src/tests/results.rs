@@ -312,3 +312,19 @@ fn tables_under_one_heading_kept_apart() {
         "rustellar-joint speed [Case, rustellar-joint, numpy] / truth / rustellar-joint"
     );
 }
+
+const COLUMNS: &str = "## searches on transits
+
+| Set | bls | P error | tls | P error |
+|---|---|---|---|---|
+| all | 790/1000 | 2.53e-4 | 838/1000 | 1.19e-4 |
+";
+
+#[test]
+fn repeated_columns_kept_apart() {
+    let ten = |_: &str| 0.1;
+    assert!(diff(COLUMNS, COLUMNS, &ten).is_empty());
+    let changes = diff(COLUMNS, &COLUMNS.replace("1.19e-4", "1.5e-4"), &ten);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].cell, "searches on transits / all / P error #2");
+}
