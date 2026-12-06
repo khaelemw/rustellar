@@ -73,87 +73,180 @@ assert!((flux[740] - 0.995).abs() < 1e-5);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-## Accuracy
+## How it compares
 
-**Survey light curves.** Five simulated curves with spots, drift, flares,
+Against wotan 1.10, scipy 1.17.1 and statsmodels 0.15 on the same light
+curves, and against exact answers (50 or 60 digits). Each package has its
+own row or column, named in full, and the better value is in **bold**.
+The studies after this section ([Choosing the window](#choosing-the-window)
+onwards) compare the methods with each other and with wotan's on injected
+transits.
+
+### Accuracy
+
+#### Survey light curves
+
+Five simulated curves with spots, drift, flares,
 noise and transits (a TESS sector at 2-minute cadence, a fast rotator, one
 in counts, a faint star at flux 1e-5, and a Kepler quarter). At 1,477
 sampled points, each trend value is compared with the 50-digit biweight
 solution. wotan's values are compared with the solution for wotan's own
 window at each point:
 
-| | Nearest double | Worst relative error |
+| Package | Points at the nearest double (higher is better) | Worst relative error (lower is better) |
 |---|--:|--:|
-| rustellar-detrend | 1,477 of 1,477 | half a unit |
+| rustellar-detrend | **1,477 of 1,477** | **half a unit** |
 | wotan 1.10, normalised flux | 0 | 1.0e-6 |
 | wotan 1.10, counts | 0 | 2.4e-11 |
 | wotan 1.10, faint star | 0 | 4.6e-5 |
 
-For Huber's M-estimator (c 1.28) at the same points, this crate gives the
-nearest double at all 1,477. wotan's `huber_psi`, which takes one step
-from the median, gives it at none, with a worst error of 3.2e-4 relative
-to its own window's solution.
+For Huber's M-estimator (c 1.28) at the same points, rustellar-detrend
+gives the nearest double at all 1,477. wotan's `huber_psi`, which takes
+one step from the median, gives it at none, with a worst error of 3.2e-4
+relative to its own window's solution.
 
-**Reference windows.** On 909 biweight windows and 1,599 windows for the
+#### Reference windows
+
+On 909 biweight windows and 1,599 windows for the
 other methods, compared with 50-digit or exact answers, every M-estimate
 is within half a unit in the last place plus its rounding uncertainty,
 and is the nearest double wherever that uncertainty is small (all but a
 few windows with solutions very near zero, ties or multiple solutions).
 The order-based estimators match exactly. wotan is never closer.
 
-**Huber's proposal 2** (`Method::HuberJoint`, c 1.5), compared with the
-60-digit solution of its two equations: this crate gives the nearest
-double at all 1,477 points. wotan's `huber` (via statsmodels, which stops
-at a tolerance of 1e-6 of the scale) does so at 7, with a worst relative
-error of 1.9e-9. This crate never had to fall back to the median on these
-points.
+#### Huber's proposal 2
 
-**The spline** (`Method::Spline`) is compared with the exact 60-digit
-least-squares spline on the same knots, on 60 light curves (40,291 points
-of normalised flux, counts, values around zero and around 1e200, with
-gaps, masks and edge cutoffs). In units of 2^-52 times the largest flux,
-this crate's median error is 1.4 and scipy's `LSQUnivariateSpline`
-(FITPACK) 17.5. Where masks leave the knots badly conditioned, scipy's
-worst is 9,128 and this crate's 113. Times are taken relative to the
-knots exactly, and the fit is refined twice from residuals computed with
-fused multiply-adds.
+`Method::HuberJoint` (c 1.5), compared with the 60-digit solution of its
+two equations: rustellar-detrend gives the nearest double at all 1,477
+points. wotan's `huber` (via statsmodels, which stops at a tolerance of
+1e-6 of the scale) does so at 7, with a worst relative error of 1.9e-9.
+rustellar-detrend never had to fall back to the median on these points.
 
-**The robust spline** (`Method::RobustSpline`) is compared with the same
-clipping loop run at 60 digits, on 40 light curves with flares, dips and
-single outliers. It clips exactly the same points in every case, and the
-trend is within 2 ulps of the data's scale; the same loop using scipy's
-fits is off by 4 to 47. wotan's `rspline` works differently: it clips only
-points below the spline, so flares stay in, its trend on pure noise sits
-0.09 standard deviations too high (this crate clips both sides and is
-unbiased), and it always runs ten fits.
+#### The spline
 
-**The Huber spline** (`Method::HuberSpline`, equivalent to statsmodels'
-`RLM` with `HuberT` on the B-splines) is compared with its fixed point
-solved at 50 digits, on 30 light curves with flares, dips and outliers.
-It is within 3 ulps of the data's scale in 29 of them, and 71 in one
-badly conditioned case. statsmodels at its default tolerance is off by 4
-ulps up to 1.1e10 (1e-6 relative), and at a tolerance of 1e-14 by 2 to
-40. Once you know which points lie within c × s, the estimating equations
-are linear, so this crate takes Newton steps on that set instead of only
+`Method::Spline` is compared with the exact 60-digit least-squares spline
+on the same knots, on 60 light curves (40,291 points of normalised flux,
+counts, values around zero and around 1e200, with gaps, masks and edge
+cutoffs). In units of 2^-52 times the largest flux, rustellar-detrend's
+median error is 1.4 and scipy's `LSQUnivariateSpline` (FITPACK) 17.5.
+Where masks leave the knots badly conditioned, scipy's worst is 9,128 and
+rustellar-detrend's 113. Times are taken relative to the knots exactly,
+and the fit is refined twice from residuals computed with fused
+multiply-adds.
+
+#### The robust spline
+
+`Method::RobustSpline` is compared with the same clipping loop run at 60
+digits, on 40 light curves with flares, dips and single outliers. It clips
+exactly the same points in every case, and the trend is within 2 ulps of
+the data's scale; the same loop using scipy's fits is off by 4 to 47.
+wotan's `rspline` works differently: it clips only points below the
+spline, so flares stay in, its trend on pure noise sits 0.09 standard
+deviations too high (rustellar-detrend clips both sides and is unbiased),
+and it always runs ten fits.
+
+#### The Huber spline
+
+`Method::HuberSpline`, equivalent to statsmodels' `RLM` with `HuberT` on
+the B-splines, is compared with its fixed point solved at 50 digits, on 30
+light curves with flares, dips and outliers. It is within 3 ulps of the
+data's scale in 29 of them, and 71 in one badly conditioned case.
+statsmodels at its default tolerance is off by 4 ulps up to 1.1e10 (1e-6
+relative), and at a tolerance of 1e-14 by 2 to 40. Once you know which
+points lie within c × s, the estimating equations are linear, so
+rustellar-detrend takes Newton steps on that set instead of only
 reweighting: one or two steps where reweighting takes tens.
 
-**The autoregressive fit** (`Autoregressive`) is compared with
-statsmodels 0.15's `AutoReg` (trend "c") and with the same least squares
-solved at 60 digits, on 48 series (autoregressive processes around 1,
-with a leftover wave, in counts, and near a unit root). Measuring each
-term of the prediction (the constant, and each coefficient times the
-largest flux) against the largest term, this crate's error is at most
-0.16 ulps with a median of 0; statsmodels' median is 161 and its worst
-4,122. The order chosen by AIC matches `ar_select_order` in all 48. The
-fit uses Givens rotations (without the platform's `hypot`, so results are
-identical everywhere), then refines on residuals with exact products
-until they stop shrinking; statsmodels uses a pseudo-inverse.
+#### The autoregressive fit
 
-**Detrend then search.** The five curves were flattened with this crate's
-trend and with wotan's, then searched with rustellar-bls. Both find every
-transit with the same period and mid-transit time, and depths agree to
-0.006. So the exact trend improves accuracy and speed, but doesn't change
-what gets detected.
+`Autoregressive` is compared with statsmodels 0.15's `AutoReg` (trend "c")
+and with the same least squares solved at 60 digits, on 48 series
+(autoregressive processes around 1, with a leftover wave, in counts, and
+near a unit root). Measuring each term of the prediction (the constant,
+and each coefficient times the largest flux) against the largest term,
+rustellar-detrend's error is at most 0.16 ulps with a median of 0;
+statsmodels' median is 161 and its worst 4,122. The order chosen by AIC
+matches `ar_select_order` in all 48. The fit uses Givens rotations
+(without the platform's `hypot`, so results are identical everywhere),
+then refines on residuals with exact products until they stop shrinking;
+statsmodels uses a pseudo-inverse.
+
+#### Detrend then search
+
+The five curves were flattened with rustellar-detrend's trend and with
+wotan's, then searched with rustellar-bls. Both find every transit with
+the same period and mid-transit time, and depths agree to 0.006. So the
+exact trend improves accuracy and speed, but doesn't change what gets
+detected.
+
+### Speed
+
+Seconds (lower is better; the fastest in **bold**) on an AMD Ryzen 7 5700G
+(8 cores, 16 threads), Rust 1.99; wotan 1.10 (numba 0.64, after its first
+call) runs on one thread. The light curves are a Kepler quarter (4,265
+points, 1-day window) and a TESS sector at 2 minutes (18,139 points) and
+at 20 seconds (108,878 points), both with half-day windows.
+
+| Light curve, biweight | wotan 1.10 | rustellar-detrend, 1 thread | rustellar-detrend, 16 threads |
+|---|--:|--:|--:|
+| Kepler quarter | 0.0105 | 0.00430 | **0.00120** |
+| TESS, 2 minutes | 0.180 | 0.0901 | **0.0109** |
+| TESS, 20 seconds | 5.84 | 2.90 | **0.328** |
+
+Each method on the 2-minute sector, one thread (wotan's default settings):
+
+| Method | wotan 1.10 | rustellar-detrend |
+|---|--:|--:|
+| Median | 0.0582 | **0.00250** |
+| Mean | 0.00958 | **0.00513** |
+| Biweight | 0.180 | **0.0902** |
+| Welsch | 0.321 | **0.206** |
+| Andrews' sine wave | 0.323 | **0.198** |
+| Huber (fixed scale) | - | 0.0727 |
+| Huber's proposal 2 | 10.3 | **0.148** |
+| Hodges-Lehmann | 9.19 | **0.872** |
+| Trimmed mean | 0.196 | **0.0175** |
+| Winsorized mean | 0.196 | **0.0215** |
+
+The splines and the autoregressive fit on the same sector, against the
+package each is usually done with:
+
+| Method | Other package | Its time | rustellar-detrend |
+|---|---|--:|--:|
+| Least-squares spline, knots half a day apart | scipy `LSQUnivariateSpline` | 0.00259 | **0.00244** |
+| Robust spline, sigma 3 | wotan `rspline` | 0.447 | **0.00616** |
+| Huber spline, c 1.345 | statsmodels `RLM` (design matrix built beforehand) | 0.765 | **0.0114** |
+| Huber spline, c 1.345 | wotan `hspline` (scikit-learn) | 0.269 | **0.0114** |
+| Autoregressive fit, AIC up to order 30, with the residuals | statsmodels `ar_select_order` plus refit | 0.303 | **0.0102** |
+
+The autoregressive fit is fast because every order's fit comes from one
+factorisation.
+
+`Method::Huber` uses a fixed scale of c times the MAD (c 1.28, like
+wotan's `huber_psi`); `Method::HuberJoint` estimates the scale together
+with the location, like wotan's `huber`.
+
+`Detrend::flatten_many` flattens many light curves with the same
+settings, each with its own mask, and gives each curve exactly the result
+`Detrend::flatten` would. It flattens half as many curves at once as
+there are threads, two threads each, so small curves, which share out
+poorly among many threads, gain the most. The biweight, seconds per light
+curve on 16 threads:
+
+| Light curve | Curves | One after another | `flatten_many` |
+|---|--:|--:|--:|
+| Kepler quarter | 64 | 0.00136 | **0.000468** |
+| TESS, 2 minutes | 32 | 0.0117 | **0.00934** |
+| TESS, 20 seconds | 8 | 0.338 | **0.307** |
+
+There is no GPU version: the estimators are solved in double precision
+to be correctly rounded, and a consumer GPU's double precision (1/64 of
+its single precision on an RTX 3060 Ti, about 0.25 TFLOPS) is below what
+the eight cores of the CPU above reach.
+
+`cargo validate speed detrend` reruns these tables, printing the
+rustellar-detrend columns beside wotan's recorded times. `cargo bench -p
+rustellar-detrend` runs the Rust timings alone.
 
 ## Choosing the window
 
@@ -327,73 +420,6 @@ curves with flares and outliers, which these curves don't have.
 
 `cargo validate accuracy methods`
 reruns the study (its README says how wotan's columns were made).
-
-## Speed
-
-Seconds on an AMD Ryzen 7 5700G (8 cores, 16 threads), Rust 1.99; wotan
-1.10 (numba 0.64, after its first call) runs on one thread. The light
-curves are a Kepler quarter (4,265 points, 1-day window) and a TESS
-sector at 2 minutes (18,139 points) and at 20 seconds (108,878 points),
-both with half-day windows.
-
-| Biweight | wotan 1.10 | rustellar-detrend, 1 thread | rustellar-detrend, 16 threads |
-|---|--:|--:|--:|
-| Kepler quarter | 0.0105 | 0.00430 | 0.00120 |
-| TESS, 2 minutes | 0.180 | 0.0901 | 0.0109 |
-| TESS, 20 seconds | 5.84 | 2.90 | 0.328 |
-
-Each method on the 2-minute sector, one thread (wotan's default settings):
-
-| | wotan 1.10 | rustellar-detrend |
-|---|--:|--:|
-| Median | 0.0582 | 0.00250 |
-| Mean | 0.00958 | 0.00513 |
-| Biweight | 0.180 | 0.0902 |
-| Welsch | 0.321 | 0.206 |
-| Andrews' sine wave | 0.323 | 0.198 |
-| Huber (fixed scale) | - | 0.0727 |
-| Huber's proposal 2 | 10.3 | 0.148 |
-| Hodges-Lehmann | 9.19 | 0.872 |
-| Trimmed mean | 0.196 | 0.0175 |
-| Winsorized mean | 0.196 | 0.0215 |
-
-On the same sector:
-
-- Least-squares spline (`Method::Spline`, knots half a day apart): scipy's
-  `LSQUnivariateSpline` 0.00259, this crate 0.00244.
-- Robust spline (sigma 3): wotan's `rspline` 0.447, this crate 0.00616.
-- Huber spline (c 1.345): statsmodels' `RLM` 0.765 (with the design
-  matrix built beforehand), wotan's `hspline` (scikit-learn) 0.269, this
-  crate 0.0114.
-- Autoregressive fit (AIC up to order 30, including the residuals):
-  statsmodels' `ar_select_order` plus refit 0.303, this crate 0.0102,
-  since every order's fit comes from one factorisation.
-
-`Method::Huber` uses a fixed scale of c times the MAD (c 1.28, like
-wotan's `huber_psi`); `Method::HuberJoint` estimates the scale together
-with the location, like wotan's `huber`.
-
-`Detrend::flatten_many` flattens many light curves with the same
-settings, each with its own mask, and gives each curve exactly the result
-`Detrend::flatten` would. It flattens half as many curves at once as
-there are threads, two threads each, so small curves, which share out
-poorly among many threads, gain the most. The biweight, seconds per light
-curve on 16 threads:
-
-| | Curves | One after another | `flatten_many` |
-|---|--:|--:|--:|
-| Kepler quarter | 64 | 0.00136 | 0.000468 |
-| TESS, 2 minutes | 32 | 0.0117 | 0.00934 |
-| TESS, 20 seconds | 8 | 0.338 | 0.307 |
-
-There is no GPU version: the estimators are solved in double precision
-to be correctly rounded, and a consumer GPU's double precision (1/64 of
-its single precision on an RTX 3060 Ti, about 0.25 TFLOPS) is below what
-the eight cores of the CPU above reach.
-
-`cargo validate speed detrend` reruns these tables, printing the
-rustellar-detrend columns beside wotan's recorded times. `cargo bench -p
-rustellar-detrend` runs the Rust timings alone.
 
 ## References
 

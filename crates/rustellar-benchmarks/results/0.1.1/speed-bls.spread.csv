@@ -1,0 +1,13 @@
+cell,spread
+rustellar-bls speed / 1 sector / astropy 7.2.0,0.0000
+rustellar-bls speed / 1 sector / rustellar-bls, 1 thread,0.0217
+rustellar-bls speed / 1 sector / rustellar-bls, 16 threads,0.0101
+rustellar-bls speed / 1 sector, Ofir / astropy 7.2.0,0.0000
+rustellar-bls speed / 1 sector, Ofir / rustellar-bls, 1 thread,0.0247
+rustellar-bls speed / 1 sector, Ofir / rustellar-bls, 16 threads,0.0176
+rustellar-bls speed / 13 sectors, Ofir / astropy 7.2.0,0.0000
+rustellar-bls speed / 13 sectors, Ofir / rustellar-bls, 1 thread,0.0043
+rustellar-bls speed / 13 sectors, Ofir / rustellar-bls, 16 threads,0.0057
+rustellar-bls speed / Kepler, Ofir / astropy 7.2.0,0.0000
+rustellar-bls speed / Kepler, Ofir / rustellar-bls, 1 thread,0.0025
+rustellar-bls speed / Kepler, Ofir / rustellar-bls, 16 threads,0.0000

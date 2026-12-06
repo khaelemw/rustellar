@@ -122,7 +122,18 @@ assert!((a.eccentric() - 0.3 * a.sin_eccentric() - 2.0).abs() < 1e-15);
 # Ok::<(), rustellar_orbit::OrbitError>(())
 ```
 
-## Accuracy
+## How it compares
+
+Against exact values (mpmath at 40 or 50 digits) and against
+exoplanet-core 0.4.0, PyTransit 2.6.18, scipy 1.17.1, thejoker 1.3.1,
+numpy 2.4.3, htof 1.2.1 and orvara 1.2.1 run on the same inputs. Each
+package has its own column, rustellar-orbit first. Every table gives
+errors or times, so lower is better, and the better value in each row is
+in **bold**.
+
+### Accuracy
+
+#### Kepler's equation
 
 Against the exact solution (mpmath at 50 digits) on 36,077 inputs
 (`tests/kepler.rs`): a grid of eccentricities up to `1 - 2^-52` and mean
@@ -130,14 +141,16 @@ anomalies down to `1e-300` and up to pi; 20,000 random pairs with `|M|`
 up to 10 pi; 4,000 in the corner where `1 - e` falls to `2^-53` and `M`
 to `1e-12`; and 200 mean anomalies up to `1e6` in size. exoplanet-core
 0.4.0's solver (Raposo-Pulido & Pelaez 2017 with Brandt et al. 2021's
-refinements) ran on the same inputs:
+refinements) ran on the same inputs. The worst error: `E` in units in the
+last place (ulp), the sines and cosines relative. exoplanet-core gives the
+true anomaly's sine and cosine rather than `E`, so that is its column:
 
-| Inputs | `E`, this crate | sines and cosines, this crate | true anomaly, exoplanet-core |
+| Inputs | rustellar-orbit, `E` | rustellar-orbit, sines and cosines of `E` | exoplanet-core 0.4.0, true anomaly |
 |---|--:|--:|--:|
-| Grid | 1 ulp | 4.4e-16 | 2.6e-7 |
-| Random | 1 ulp | 5.6e-16 | 6.6e-13 |
-| Corner, `e` near 1 | 1 ulp | 3.3e-16 | 1.1e-8 |
-| Large `M` | 1 ulp | 3.3e-16 | 3.0e-10 |
+| Grid | 1 ulp | **4.4e-16** | 2.6e-7 |
+| Random | 1 ulp | **5.6e-16** | 6.6e-13 |
+| Corner, `e` near 1 | 1 ulp | **3.3e-16** | 1.1e-8 |
+| Large `M` | 1 ulp | **3.3e-16** | 3.0e-10 |
 
 The sines of `E` and of the true anomaly are also within 1e-15 of their
 own size wherever `M` is within `[-pi, pi]`. (After reducing a larger
@@ -145,7 +158,7 @@ own size wherever `M` is within `[-pi, pi]`. (After reducing a larger
 there is known only to a part in 1e16 of pi.) Solving many at once from
 the table is as accurate.
 
-### Radial velocities
+#### Radial velocities
 
 Against the exact velocity (mpmath, 40 digits; `tests/rv.rs`) at 1,980
 times round orbits with `e` from 0 to `1 - 1e-9`, including next to
@@ -155,39 +168,39 @@ float epsilon. exoplanet-core 0.4.0's velocity is its Kepler solver with
 the usual `K (cos(f + w) + e cos w)` and radvel's conversion from the time
 of conjunction:
 
-| e | this crate | exoplanet-core |
+| e | rustellar-orbit | exoplanet-core 0.4.0 |
 |--:|--:|--:|
-| 0 | 0.37 | 3.6e8 |
-| 0.5 | 0.24 | 2.6e8 |
-| 0.9 | 0.08 | 1.4e8 |
-| 0.999 | 0.02 | 1.8e7 |
-| 1 - 1e-9 | 0.00 | 1.8e4 |
+| 0 | **0.37** | 3.6e8 |
+| 0.5 | **0.24** | 2.6e8 |
+| 0.9 | **0.08** | 1.4e8 |
+| 0.999 | **0.02** | 1.8e7 |
+| 1 - 1e-9 | **0.00** | 1.8e4 |
 
-### Radial-velocity fits
+#### Radial-velocity fits
 
-Seven synthetic cases (`tests/rv.rs`): one orbit and two, `e` from 0.02
-to 0.85, one to three datasets, a trend, and jitter (one with 14
-velocities). Each is fitted from the same starting guesses by this crate
-and by scipy 1.17.1 (`least_squares`, method `lm`, tolerances 1e-12, then
+Seven synthetic cases (`tests/rv.rs`): one orbit and two, `e` from 0.02 to
+0.85, one to three datasets, a trend, and jitter (one with 14 velocities).
+Each is fitted from the same starting guesses by rustellar-orbit and by
+scipy 1.17.1 (`least_squares`, method `lm`, tolerances 1e-12, then
 `minimize` for jitter) on exoplanet-core's model, and compared with its
 exact best fit (Levenberg-Marquardt at 40 digits in mpmath). The worst
 parameter's distance from it, in its standard errors:
 
-| Case | this crate | scipy |
+| Case | rustellar-orbit | scipy 1.17.1 |
 |---|--:|--:|
-| single | 6.9e-9 | 7.2e-7 |
-| eccentric (e = 0.7, two datasets) | 2.1e-8 | 5.3e-5 |
-| near circular (e = 0.02) | 2.4e-10 | 6.8e-7 |
-| high e (0.85) | 2.1e-8 | 3.0e-5 |
-| two orbits and a trend, three datasets | 9.9e-9 | 9.2e-6 |
-| jitter, two datasets | 6.5e-10 | 3.1e-6 |
-| sparse, jitter (14 velocities) | 1.6e-8 | 1.6e-5 |
+| single | **6.9e-9** | 7.2e-7 |
+| eccentric (e = 0.7, two datasets) | **2.1e-8** | 5.3e-5 |
+| near circular (e = 0.02) | **2.4e-10** | 6.8e-7 |
+| high e (0.85) | **2.1e-8** | 3.0e-5 |
+| two orbits and a trend, three datasets | **9.9e-9** | 9.2e-6 |
+| jitter, two datasets | **6.5e-10** | 3.1e-6 |
+| sparse, jitter (14 velocities) | **1.6e-8** | 1.6e-5 |
 
 The standard errors are within 1.2e-7 of the exact covariance's. The
 log-likelihoods match the exact ones to 1e-12; scipy's fall short by up to
 5.9e-10.
 
-### The Joker
+#### The Joker
 
 The marginal log-likelihood of 5,400 samples over three cases (10
 velocities; 12 with a trend; 9 and 6 from two instruments), half from the
@@ -197,10 +210,10 @@ prior and half near the truth, some with jitter, against its exact value
 (the two-instrument case has no thejoker column: it puts the second
 offset relative to the first, a different prior):
 
-| Case | this crate | thejoker, no jitter | thejoker, jitter |
+| Case | rustellar-orbit | thejoker 1.3.1, no jitter | thejoker 1.3.1, jitter |
 |---|--:|--:|--:|
-| single | 6.1e-14 | 5.4e-12 | 21 |
-| trend | 4.4e-14 | 4.8e-12 | 4.8 |
+| single | **6.1e-14** | 5.4e-12 | 21 |
+| trend | **4.4e-14** | 4.8e-12 | 4.8 |
 | two datasets | 1.0e-13 | - | - |
 
 thejoker 1.3.1 ignores the jitter in its likelihood (it computes the
@@ -209,7 +222,7 @@ its values are those without. Rejection sampling here keeps samples in
 proportion to their likelihood (the kept samples' mean `ln P` agrees with
 the likelihood-weighted prior's to 1.9 standard errors over 1,510 kept).
 
-### Astrometric orbits
+#### Astrometric orbits
 
 Three synthetic cases (`tests/astrometry.rs`): 60 two-dimensional
 positions with correlated errors, parallax and a proper motion; 90
@@ -219,24 +232,24 @@ values (mpmath, 50 digits, from the original measurements), numpy 2.4.3's
 `lstsq` with exoplanet-core's Kepler solver alongside. The fall in `chi^2`
 at 150 trials per case, worst relative error:
 
-| Case | this crate | numpy (two fits differenced) |
+| Case | rustellar-orbit | numpy 2.4.3 (two fits differenced) |
 |---|--:|--:|
-| positions | 2.0e-14 | 1.6e-13 |
-| along scan, accelerated | 9.6e-14 | 7.4e-8 |
-| faint | 2.1e-14 | 2.5e-13 |
+| positions | **2.0e-14** | 1.6e-13 |
+| along scan, accelerated | **9.6e-14** | 7.4e-8 |
+| faint | **2.1e-14** | 2.5e-13 |
 
 The linear fits, worst parameter's error in its standard deviations (htof
 1.2.1's `AstrometricFitter` for the background of the two-dimensional
 cases):
 
-| Case | fit | this crate | numpy | htof |
+| Case | Fit | rustellar-orbit | numpy 2.4.3 | htof 1.2.1 |
 |---|---|--:|--:|--:|
-| positions | background | 9.1e-14 | 8.9e-12 | 1.2e-6 |
-| positions | orbit at the truth | 9.6e-14 | 2.8e-11 | - |
-| along scan | background | 7.9e-14 | 2.0e-9 | - |
-| along scan | orbit at the truth | 6.4e-14 | 2.9e-9 | - |
-| faint | background | 4.5e-13 | 4.0e-12 | 8.4e-7 |
-| faint | orbit at the truth | 4.2e-13 | 1.0e-10 | - |
+| positions | background | **9.1e-14** | 8.9e-12 | 1.2e-6 |
+| positions | orbit at the truth | **9.6e-14** | 2.8e-11 | - |
+| along scan | background | **7.9e-14** | 2.0e-9 | - |
+| along scan | orbit at the truth | **6.4e-14** | 2.9e-9 | - |
+| faint | background | **4.5e-13** | 4.0e-12 | 8.4e-7 |
+| faint | orbit at the truth | **4.2e-13** | 1.0e-10 | - |
 
 htof builds its normal matrix in float32; built in float64 its error falls
 to 1.6e-8. The standard errors here are within 1e-5 of the exact ones.
@@ -248,10 +261,10 @@ log-likelihood against the exact value in `rustellar-joint`'s tests: 7.1e-14
 in `ln L`, numpy's 2.1e-13.
 
 The offset on eight orbits (`e` from 0 to 0.999, 40 times each), worst
-error over the semi-major axis: this crate 5.6e-16, orvara 1.2.1's
+error over the semi-major axis: rustellar-orbit 5.6e-16, orvara 1.2.1's
 relative orbit (`calc_offsets`, the same Thiele-Innes convention) 3.8e-15.
 
-## Speed
+### Speed
 
 One thread, on an AMD Ryzen 7 5700G, Rust 1.99, Python 3.12 (numpy 2.4):
 the time per mean anomaly, from the mean anomalies to the anomalies
@@ -261,14 +274,14 @@ Newton iteration to 1e-8). `cargo validate speed orbit` reruns them.
 
 | Mean anomalies | e | rustellar-orbit | exoplanet-core 0.4.0 | PyTransit 2.6.18 |
 |--:|--:|--:|--:|--:|
-| 100 | 0.1 | 85 ns | 158 ns | 149 ns |
-| 100 | 0.5 | 82 ns | 160 ns | 170 ns |
-| 100 | 0.9 | 83 ns | 160 ns | 202 ns |
-| 100 | 0.999 | 84 ns | 164 ns | 219 ns |
-| 1,000,000 | 0.1 | 48 ns | 58 ns | 80 ns |
-| 1,000,000 | 0.5 | 49 ns | 57 ns | 107 ns |
-| 1,000,000 | 0.9 | 50 ns | 59 ns | 124 ns |
-| 1,000,000 | 0.999 | 53 ns | 58 ns | 409 ns |
+| 100 | 0.1 | **84 ns** | 158 ns | 149 ns |
+| 100 | 0.5 | **81 ns** | 160 ns | 170 ns |
+| 100 | 0.9 | **82 ns** | 160 ns | 202 ns |
+| 100 | 0.999 | **83 ns** | 164 ns | 219 ns |
+| 1,000,000 | 0.1 | **48 ns** | 58 ns | 80 ns |
+| 1,000,000 | 0.5 | **48 ns** | 57 ns | 107 ns |
+| 1,000,000 | 0.9 | **50 ns** | 59 ns | 124 ns |
+| 1,000,000 | 0.999 | **52 ns** | 58 ns | 409 ns |
 
 At 100 the Python packages' own call overhead is part of their time.
 
@@ -278,33 +291,40 @@ computed outside its timing):
 
 | Case | rustellar-orbit | scipy 1.17.1 + exoplanet-core 0.4.0 |
 |---|--:|--:|
-| single | 0.16 ms | 4.04 ms |
-| eccentric | 1.43 ms | 20.37 ms |
-| near circular | 0.11 ms | 3.90 ms |
-| high e | 1.15 ms | 12.66 ms |
-| two orbits, trend | 0.92 ms | 17.47 ms |
-| jitter | 1.95 ms | 171.08 ms |
-| sparse jitter | 0.35 ms | 38.77 ms |
+| single | **0.16 ms** | 4.04 ms |
+| eccentric | **1.39 ms** | 20.37 ms |
+| near circular | **0.10 ms** | 3.90 ms |
+| high e | **1.12 ms** | 12.66 ms |
+| two orbits, trend | **0.89 ms** | 17.47 ms |
+| jitter | **1.91 ms** | 171.08 ms |
+| sparse jitter | **0.35 ms** | 38.77 ms |
 
 The Joker's marginal likelihood, per prior sample, over 65,536 from the
 prior, one thread (thejoker: `marginal_ln_likelihood`, in memory):
 
 | Case | rustellar-orbit | thejoker 1.3.1 |
 |---|--:|--:|
-| single (10 velocities) | 1,693 ns | 6,836 ns |
-| trend (12 velocities) | 2,029 ns | 14,075 ns |
+| single (10 velocities) | **1,653 ns** | 6,836 ns |
+| trend (12 velocities) | **1,982 ns** | 14,075 ns |
 
 The astrometric periodogram per trial, over 1,000 periods from 20 to
 3,000 d with the circular orbit and `e` = 0.3 and 0.6 at four times of
 periastron (9,000 trials; numpy: the textbook loop, the design vectorised
-and `lstsq` per trial); and the background's fit (htof: `fit_line` on a
-fitter built once, its set-up not timed; this crate's sets up each time):
+and `lstsq` per trial); and `lstsq` per trial):
 
-| Case | rustellar-orbit | numpy 2.4.3 | rustellar-orbit, background | htof 1.2.1, background |
-|---|--:|--:|--:|--:|
-| positions (60) | 10,483 ns | 77,561 ns | 7.4 µs | 308.0 µs |
-| along scan (90) | 13,145 ns | 81,208 ns | - | - |
-| faint (200) | 34,164 ns | 99,300 ns | 17.1 µs | 651.1 µs |
+| Case | rustellar-orbit | numpy 2.4.3 |
+|---|--:|--:|
+| positions (60) | **10,310 ns** | 77,561 ns |
+| along scan (90) | **12,884 ns** | 81,208 ns |
+| faint (200) | **33,385 ns** | 99,300 ns |
+
+The background's fit (htof: `fit_line` on a fitter built once, its set-up
+not timed; rustellar-orbit's sets up each time):
+
+| Case | rustellar-orbit | htof 1.2.1 |
+|---|--:|--:|
+| positions (60) | **7.4 µs** | 308.0 µs |
+| faint (200) | **17.0 µs** | 651.1 µs |
 
 ## References
 

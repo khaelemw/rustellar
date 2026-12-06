@@ -1,7 +1,7 @@
 [package]
 name = "rustellar-detrend"
 description = "Detrending light curves in pure Rust: time-windowed robust estimators such as the biweight (Hippke et al. 2019), solved to full precision, and splines"
-version.workspace = true
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

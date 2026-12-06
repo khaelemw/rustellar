@@ -17,6 +17,12 @@ All notable changes to this crate are recorded here. The format follows
 - `spectral_window` and `window_peaks` (`WindowPeak`): the window of the
   light curve's times, exactly, and its strongest peaks.
 
+### Changed
+
+- README: the comparisons with other packages are in one section, How it
+  compares, with each package in its own row or column, named in full, and
+  the better value in bold.
+
 ## 0.1.0 - 2026-11-23
 
 Initial release.

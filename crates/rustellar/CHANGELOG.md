@@ -15,9 +15,9 @@ All notable changes to this crate are recorded here. The format follows
 
 ### Changed
 
-- Requires the 0.1.1 releases of `rustellar-core`, `-bls`, `-ls`, `-vet`,
-  `-fit`, `-mcmc` and `-model`; `rustellar-detrend` and `rustellar-tls`
-  stay at 0.1.0.
+- Requires the 0.1.1 releases of `rustellar-core`, `-model`, `-bls`,
+  `-detrend`, `-tls`, `-ls`, `-fit`, `-mcmc` and `-vet`.
+- README: points to each tool's How it compares section.
 
 ## 0.1.0 - 2026-11-23
 

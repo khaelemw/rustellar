@@ -16,6 +16,12 @@ All notable changes to this crate are recorded here. The format follows
   (`JointParameter` labels) and the total chi-squared.
 - `FitError::NoLightCurves`.
 
+### Changed
+
+- README: the comparisons with other packages are in one section, How it
+  compares, with each package in its own row or column, named in full, and
+  the better value in bold.
+
 ### Fixed
 
 - With `LimbDarkeningBounds::Valid` and one limb-darkening coefficient

@@ -14,20 +14,24 @@ or depend on a tool's own crate directly:
 rustellar = { version = "0.1", features = ["tls", "vet"] }
 ```
 
-| Crate | Feature | What it does |
-|---|---|---|
-| [`rustellar`](crates/rustellar) | | Brings in the tools below by feature |
-| [`rustellar-core`](crates/rustellar-core) | always on | Light curves, folding, time types |
-| [`rustellar-model`](crates/rustellar-model) | `model` | Transit light curves (Mandel & Agol 2002), exposure averaging |
-| [`rustellar-fit`](crates/rustellar-fit) | `fit` | Least-squares transit fit |
-| [`rustellar-bls`](crates/rustellar-bls) | `bls` | Box least squares transit search |
-| [`rustellar-detrend`](crates/rustellar-detrend) | `detrend` | Detrending filters (biweight and others) |
-| [`rustellar-mcmc`](crates/rustellar-mcmc) | `mcmc` | Ensemble MCMC, diagnostics and transit posteriors |
-| [`rustellar-orbit`](crates/rustellar-orbit) | `orbit` | Keplerian orbits: Kepler's equation to full precision, radial-velocity models, fits, The Joker and astrometric orbits |
-| [`rustellar-joint`](crates/rustellar-joint) | `joint` | Joint radial-velocity, transit and astrometric posteriors, sampled by `rustellar-mcmc` |
-| [`rustellar-ls`](crates/rustellar-ls) | `ls` | Lomb-Scargle periodogram, peaks, false-alarm probabilities |
-| [`rustellar-tls`](crates/rustellar-tls) | `tls` | Transit least squares |
-| [`rustellar-vet`](crates/rustellar-vet) | `vet` | Vetting candidates: aliases, odd and even depths, coverage |
+| Crate | Feature | What it does | Compared with |
+|---|---|---|---|
+| [`rustellar`](crates/rustellar) | | Brings in the tools below by feature | |
+| [`rustellar-core`](crates/rustellar-core) | always on | Light curves, folding, time types | [transitleastsquares, astropy](crates/rustellar-core#how-it-compares) |
+| [`rustellar-model`](crates/rustellar-model) | `model` | Transit light curves (Mandel & Agol 2002), exposure averaging | [batman, PyTransit, exoplanet-core](crates/rustellar-model#how-it-compares) |
+| [`rustellar-fit`](crates/rustellar-fit) | `fit` | Least-squares transit fit | [batman and PyTransit with scipy](crates/rustellar-fit#how-it-compares) |
+| [`rustellar-bls`](crates/rustellar-bls) | `bls` | Box least squares transit search | [astropy, Sparse BLS](crates/rustellar-bls#how-it-compares) |
+| [`rustellar-detrend`](crates/rustellar-detrend) | `detrend` | Detrending filters (biweight and others) | [wotan, scipy, statsmodels](crates/rustellar-detrend#how-it-compares) |
+| [`rustellar-mcmc`](crates/rustellar-mcmc) | `mcmc` | Ensemble MCMC, diagnostics and transit posteriors | [emcee, zeus](crates/rustellar-mcmc#how-it-compares) |
+| [`rustellar-orbit`](crates/rustellar-orbit) | `orbit` | Keplerian orbits: Kepler's equation to full precision, radial-velocity models, fits, The Joker and astrometric orbits | [exoplanet-core, PyTransit, scipy, thejoker, numpy, htof, orvara](crates/rustellar-orbit#how-it-compares) |
+| [`rustellar-joint`](crates/rustellar-joint) | `joint` | Joint radial-velocity, transit and astrometric posteriors, sampled by `rustellar-mcmc` | [batman, exoplanet-core, numpy, zeus](crates/rustellar-joint#how-it-compares) |
+| [`rustellar-ls`](crates/rustellar-ls) | `ls` | Lomb-Scargle periodogram, peaks, false-alarm probabilities | [astropy](crates/rustellar-ls#how-it-compares) |
+| [`rustellar-tls`](crates/rustellar-tls) | `tls` | Transit least squares | [transitleastsquares](crates/rustellar-tls#how-it-compares) |
+| [`rustellar-vet`](crates/rustellar-vet) | `vet` | Vetting candidates: aliases, odd and even depths, coverage | [LEO-Vetter, exovetter](crates/rustellar-vet#how-it-compares) |
+
+Each crate's README has a **How it compares** section: its accuracy and
+speed against those packages, each package in its own row or column, and
+the better value in bold.
 
 ## Development
 

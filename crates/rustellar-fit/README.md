@@ -69,7 +69,13 @@ durations, inclination and stellar density derived from the result.
   density are given with first-order errors. On simulated noise, every
   parameter's pulls have mean 0 and standard deviation 1 to within 0.2.
 
-## Accuracy
+## How it compares
+
+Against batman 2.5.1 and PyTransit 2.6.18 as the model, each fitted with
+scipy 1.17.1's `least_squares` (method `lm` or `trf`, with 2- or 3-point
+finite differences). Each method has its own column, named in full.
+
+### Accuracy
 
 The fit stops when a full Gauss-Newton step would move the parameters by
 less than a few millionths of their standard errors, along the bound
@@ -84,12 +90,13 @@ The comparison is against batman 2.5.1 and PyTransit 2.6.18 with scipy
 start on the same light curves (batman's flux with seeded Gaussian noise;
 limb darkening is held fixed for the small planet and long cadence, where
 the data barely constrain it). The table shows how much higher each
-method's final chi-squared is than this crate's, computed with this
-crate's model. † marks answers outside the model's valid range (negative
-intensity, or `a / R*` below zero); those are computed with the method's
-own model instead:
+method's final chi-squared is than rustellar-fit's, computed with
+rustellar-fit's model: 0 would be a tie, and every value is above it, so
+lower is closer to rustellar-fit's minimum. † marks answers outside the
+model's valid range (negative intensity, or `a / R*` below zero); those
+are computed with the method's own model instead:
 
-| Case | lm, 2-point | trf, 2-point | trf, 3-point | trf, 3-point, tolerances 1e-15 | PyTransit, trf, 3-point |
+| Case | batman + scipy, lm, 2-point | batman + scipy, trf, 2-point | batman + scipy, trf, 3-point | batman + scipy, trf, 3-point, tolerances 1e-15 | PyTransit + scipy, trf, 3-point |
 |---|--:|--:|--:|--:|--:|
 | Hot Jupiter | 8e-8 | 2e-7 | 2e-7 | 4e-9 | 2e-7 |
 | The same, BJD-sized times | 984 | 3.6† | 959† | 959† | 959† |
@@ -104,17 +111,17 @@ errors agree with these to 6e-4. The other cases are where they fail:
 
 - **BJD-sized times:** scipy's difference step is relative to each
   parameter, so a mid-transit time near 2.46e6 days is stepped by a
-  quarter of the transit and the Jacobian is wrong. This crate scales its
-  steps to the transit's duration instead.
+  quarter of the transit and the Jacobian is wrong. rustellar-fit scales
+  its steps to the transit's duration instead.
 - **Small planet, grazing:** unbounded, the others walk out of the
   model's valid range (to `a / R*` of -15, or `k` of -0.02 with `u1` of
   -61) and stop there.
 - **Long cadence:** batman places its exposure samples edge to edge
   instead of at the midpoints of equal slices (Kipping 2010), which puts
   it 40 times further from the exact average at 15 samples. PyTransit
-  averages the same way as this crate.
+  averages the same way as rustellar-fit.
 
-### Joint fits
+#### Joint fits
 
 The same methods fitting several light curves jointly
 (`tests/joint.rs`): two bands with their own limb darkening and
@@ -122,7 +129,7 @@ baselines, without and with noise; a 2-minute light curve beside a
 30-minute one, averaged over its exposures; and three bands each with its
 own radius ratio. The excess chi-squared, as above:
 
-| Case | lm, 2-point | trf, 3-point | trf, 3-point, tolerances 1e-15 | PyTransit, trf, 3-point |
+| Case | batman + scipy, lm, 2-point | batman + scipy, trf, 3-point | batman + scipy, trf, 3-point, tolerances 1e-15 | PyTransit + scipy, trf, 3-point |
 |---|--:|--:|--:|--:|
 | Two bands, noiseless | 3e-10 | 3e-10 | 3e-10 | 1e-8 |
 | Two bands | 3e-6 | 3e-6 | 7e-10 | 4e-6 |
@@ -136,13 +143,14 @@ to `JointFit` gives `TransitFit`'s answer to the bit; on 200 simulated
 pairs of light curves the shared parameters' pulls have mean within 0.2
 of 0 and standard deviation within 0.2 of 1.
 
-Noiseless light curves from this crate's model are recovered to 1e-9 or
+Noiseless light curves from rustellar-fit's model are recovered to 1e-9 or
 better (`tests/recovery.rs`), and batman's noiseless flux to within the
 difference between the two models (batman is accurate to about 2e-8).
 
-## Speed
+### Speed
 
-The setup for these timings:
+Time per fit (lower is better; the fastest of the fits that reached the
+minimum in **bold**). The setup for these timings:
 
 - one thread, on an AMD Ryzen 7 5700G desktop CPU, Rust 1.99, Python 3.12,
   numpy 2.4, scipy 1.17.1;
@@ -150,27 +158,26 @@ The setup for these timings:
   fit timed from set-up to result (for the Python packages, from building
   the model to scipy's answer), best of seven repeats.
 
-`cargo validate speed fit` reruns this crate's timings and prints them
+`cargo validate speed fit` reruns rustellar-fit's timings and prints them
 beside the other packages' recorded times. `cargo bench -p rustellar-fit`
 runs the Rust timings alone.
 
-| Case | rustellar-fit | batman 2.5.1, lm, 2-point | trf, 2-point | trf, 3-point | trf, tolerances 1e-15 | PyTransit 2.6.18, trf, 3-point |
+| Case | rustellar-fit | batman + scipy, lm, 2-point | batman + scipy, trf, 2-point | batman + scipy, trf, 3-point | batman + scipy, trf, tolerances 1e-15 | PyTransit + scipy, trf, 3-point |
 |---|--:|--:|--:|--:|--:|--:|
-| Hot Jupiter, noiseless | 1.4 ms | 14 ms | 19 ms | 28 ms | 35 ms | 14 ms |
-| Hot Jupiter | 1.3 ms | 12 ms | 11 ms | 19 ms | 31 ms | 9.6 ms |
+| Hot Jupiter, noiseless | **1.4 ms** | 14 ms | 19 ms | 28 ms | 35 ms | 14 ms |
+| Hot Jupiter | **1.3 ms** | 12 ms | 11 ms | 19 ms | 31 ms | 9.6 ms |
 | The same, BJD-sized times | 3.0 ms | 3.0 ms† | 20 ms† | 5.9 ms† | 10 ms† | 2.7 ms† |
 | Small planet | 12 ms | 6.9 ms† | 17 ms† | 27 ms† | 56 ms† | 8.3 ms† |
-| Grazing | 12 ms | 380 ms | 17 ms† | 23 ms† | 39 ms† | 8.5 ms† |
-| Long cadence | 8.3 ms | 200 ms | 190 ms | 290 ms | 300 ms | 19 ms |
-
-| Joint: two bands, noiseless | 2.1 ms | 9.4 ms | - | 19 ms | 21 ms | 17 ms |
-| Joint: two bands | 6.3 ms | 22 ms | - | 42 ms | 75 ms | 34 ms |
-| Joint: short and long cadence | 7.3 ms | 120 ms | - | 180 ms | 390 ms | 32 ms |
-| Joint: three bands, own radius ratios | 3.7 ms | 21 ms | - | 42 ms | 64 ms | 36 ms |
+| Grazing | **12 ms** | 380 ms | 17 ms† | 23 ms† | 39 ms† | 8.5 ms† |
+| Long cadence | **8.3 ms** | 200 ms | 190 ms | 290 ms | 300 ms | 19 ms |
+| Joint: two bands, noiseless | **2.0 ms** | 9.4 ms | - | 19 ms | 21 ms | 17 ms |
+| Joint: two bands | **6.1 ms** | 22 ms | - | 42 ms | 75 ms | 34 ms |
+| Joint: short and long cadence | **7.1 ms** | 120 ms | - | 180 ms | 390 ms | 32 ms |
+| Joint: three bands, own radius ratios | **3.4 ms** | 21 ms | - | 42 ms | 64 ms | 36 ms |
 
 † stopped short of the minimum (chi-squared 3.6 to 45,000 higher; see
 the accuracy table), so these didn't do the same work. Where a method
-does reach the same minimum, this crate is 2.3 to 32 times as fast as the
+does reach the same minimum, rustellar-fit is 2.3 to 32 times as fast as the
 fastest of them.
 
 Most of the gain comes from the Jacobian. Finite differences cost two

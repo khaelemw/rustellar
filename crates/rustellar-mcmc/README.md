@@ -94,7 +94,17 @@ priors, at a lower cost per independent sample than the Python samplers.
   SplitMix64 and matching the reference implementations' output, so a
   seed gives the same chain on every platform.
 
-## The moves against emcee
+## How it compares
+
+Against emcee 3.1.6 and zeus 2.5.4, the Python ensemble samplers, with
+batman 2.5.1 and PyTransit 2.6.18 as the transit model. Each sampler has
+its own row, rustellar-mcmc first. Lower is better in every column: an
+autocorrelation time (tau) or a count of log-probabilities is the cost of
+an independent sample, and a time is wall time. Where one sampler is
+clearly better (beyond the spread across seeds), its value is in
+**bold**.
+
+### The moves against emcee
 
 Autocorrelation times from `tests/study.rs` (run with `--ignored`): the
 largest over the parameters, averaged over three seeds, with their
@@ -102,59 +112,72 @@ spread. The targets are a ten-dimensional normal (which stands for any
 Gaussian, for the affine-invariant moves) with 40 walkers and 20,000
 steps, and Goodman & Weare's Rosenbrock density
 `exp(-(100 (y - x^2)^2 + (1 - x)^2) / 20)` with 20 walkers and 50,000
-steps. emcee 3.1.6 ran the same targets (vectorised). Its walk move takes
-about a millisecond per walker per step, so it ran only once, for 6,000
-steps, on the normal. Most moves cost one log-probability per walker per
-step, so tau is also the log-probabilities per independent sample; the
-slice moves take several per step.
+steps. emcee ran the same targets (vectorised). Its walk move takes about
+a millisecond per walker per step, so it ran only once, for 6,000 steps,
+on the normal. Most moves cost one log-probability per walker per step,
+so tau is also the log-probabilities per independent sample; the slice
+moves take several per step. A move with one row is in rustellar-mcmc
+only.
 
-| Target | Move | emcee tau | rustellar tau | log-probabilities per independent sample | emcee s per 1000 steps | rustellar s per 1000 steps |
-|---|---|---|---|---|---|---|
-| normal, 10-d | stretch | 123 ± 3 | 127 ± 2 | 127 | 0.30 | 0.0065 |
-| | walk | 40 | 40 ± 1 | 40 | 6.0 | 0.046 |
-| | differential evolution | 35 ± 1 | 35 ± 1 | 35 | 0.094 | 0.0080 |
-| | DE 0.8, snooker 0.2 | | 40 ± 0.4 | 40 | | 0.0088 |
-| | slice, differential | | 21 ± 0.2 | 102 | | 0.017 |
-| | slice, Gaussian | | 21 ± 0.5 | 104 | | 0.052 |
-| Rosenbrock | stretch | 2278 ± 272 | 2323 ± 154 | 2323 | 0.27 | 0.0025 |
-| | walk | | 848 ± 138 | 848 | | 0.010 |
-| | differential evolution | 908 ± 208 | 698 ± 93 | 698 | 0.28 | 0.0035 |
-| | DE 0.8, snooker 0.2 | | 1001 ± 262 | 1001 | | 0.0038 |
-| | slice, differential | | 1209 ± 56 | 9046 | | 0.0089 |
-| | slice, Gaussian | | 1032 ± 171 | 6272 | | 0.014 |
+| Target | Move | Sampler | tau | Log-probabilities per independent sample | Seconds per 1000 steps |
+|---|---|---|--:|--:|--:|
+| normal, 10-d | stretch | rustellar-mcmc | 127 ± 2 | 127 | **0.0065** |
+| | | emcee | 123 ± 3 | 123 | 0.30 |
+| | walk | rustellar-mcmc | 40 ± 1 | 40 | **0.046** |
+| | | emcee | 40 | 40 | 6.0 |
+| | differential evolution | rustellar-mcmc | 35 ± 1 | 35 | **0.0080** |
+| | | emcee | 35 ± 1 | 35 | 0.094 |
+| | DE 0.8, snooker 0.2 | rustellar-mcmc | 40 ± 0.4 | 40 | 0.0088 |
+| | slice, differential | rustellar-mcmc | 21 ± 0.2 | 102 | 0.017 |
+| | slice, Gaussian | rustellar-mcmc | 21 ± 0.5 | 104 | 0.052 |
+| Rosenbrock | stretch | rustellar-mcmc | 2323 ± 154 | 2323 | **0.0025** |
+| | | emcee | 2278 ± 272 | 2278 | 0.27 |
+| | walk | rustellar-mcmc | 848 ± 138 | 848 | 0.010 |
+| | differential evolution | rustellar-mcmc | 698 ± 93 | 698 | **0.0035** |
+| | | emcee | 908 ± 208 | 908 | 0.28 |
+| | DE 0.8, snooker 0.2 | rustellar-mcmc | 1001 ± 262 | 1001 | 0.0038 |
+| | slice, differential | rustellar-mcmc | 1209 ± 56 | 9046 | 0.0089 |
+| | slice, Gaussian | rustellar-mcmc | 1032 ± 171 | 6272 | 0.014 |
 
 Where both packages have a move, the times agree within their spread, as
-expected for the same algorithm. emcee's snooker move is left out because
-it samples the wrong distribution: it scales its projection by the
-distance to the third walker and halves the Hastings term, so a
-five-dimensional normal comes out with only 42% to 78% of its true
-variance, depending on its scale. This crate's snooker move is tested to
-give the right variance at every scale. On these targets, differential
-evolution needs the fewest log-probabilities per independent sample. The
-slice moves take the fewest steps but several log-probabilities each. The
-wall times measure each sampler's own overhead on cheap targets; for
-transits, where the model dominates, see below.
+expected for the same algorithm; rustellar-mcmc takes 12 to 130 times
+less wall time per step. emcee's snooker move is left out because it
+samples the wrong distribution: it scales its projection by the distance
+to the third walker and halves the Hastings term, so a five-dimensional
+normal comes out with only 42% to 78% of its true variance, depending on
+its scale. rustellar-mcmc's snooker move is tested to give the right
+variance at every scale. On these targets, differential evolution needs
+the fewest log-probabilities per independent sample. The slice moves take
+the fewest steps but several log-probabilities each. The wall times
+measure each sampler's own overhead on cheap targets; for transits, where
+the model dominates, see below.
 
-## The slice moves against zeus
+### The slice moves against zeus
 
-zeus 2.5.4 is Karamanis & Beutler's own ensemble slice sampler. It ran on
-the same targets, walkers, steps and seeds as the table above, and on the
+zeus is Karamanis & Beutler's own ensemble slice sampler. It ran on the
+same targets, walkers, steps and seeds as the table above, and on the
 transit posterior below (40 walkers, 30,000 steps with the first 5,000
 discarded, using batman for the model). zeus's differential move tunes
 its width until expansions and contractions are roughly balanced, then
 stops tuning. Its Gaussian move keeps a fixed width of twice the other
 walkers' spread, which corresponds to a width of 2 here
-(`Move::slice_gaussian(2.0, 0)`).
+(`Move::slice_gaussian(2.0, 0)`). A move with one row is in
+rustellar-mcmc only.
 
-| Target | Move | zeus tau | rustellar tau | zeus log-probabilities per independent sample | rustellar | zeus s per 1000 steps | rustellar s per 1000 steps |
-|---|---|---|---|---|---|---|---|
-| normal, 10-d | differential, tuned | 20.8 ± 0.3 | 21 ± 0.2 | 102 | 102 | 1.2 | 0.017 |
-| | Gaussian, width 2 | 20.5 ± 0.3 | 20.6 ± 0.2 | 102 | 102 | 1.4 | 0.054 |
-| Rosenbrock | differential, tuned | 878 ± 16 | 1209 ± 56 | 6097 | 9046 | 1.5 | 0.0089 |
-| | differential, width 2 | | 480 ± 73 | | 3789 | | 0.010 |
-| | Gaussian, width 2 | 556 ± 90 | 626 ± 65 | 4280 | 4821 | 1.7 | 0.016 |
-| transit | differential, tuned | 128 | 140 | 708 | 864 | | |
-| | differential, width 1 | | 125 | | 787 | | |
+| Target | Move | Sampler | tau | Log-probabilities per independent sample | Seconds per 1000 steps |
+|---|---|---|--:|--:|--:|
+| normal, 10-d | differential, tuned | rustellar-mcmc | 21 ± 0.2 | 102 | **0.017** |
+| | | zeus | 20.8 ± 0.3 | 102 | 1.2 |
+| | Gaussian, width 2 | rustellar-mcmc | 20.6 ± 0.2 | 102 | **0.054** |
+| | | zeus | 20.5 ± 0.3 | 102 | 1.4 |
+| Rosenbrock | differential, tuned | rustellar-mcmc | 1209 ± 56 | 9046 | **0.0089** |
+| | | zeus | **878 ± 16** | **6097** | 1.5 |
+| | differential, width 2 | rustellar-mcmc | 480 ± 73 | 3789 | 0.010 |
+| | Gaussian, width 2 | rustellar-mcmc | 626 ± 65 | 4821 | **0.016** |
+| | | zeus | 556 ± 90 | 4280 | 1.7 |
+| transit | differential, tuned | rustellar-mcmc | 140 | 864 | |
+| | | zeus | **128** | **708** | |
+| | differential, width 1 | rustellar-mcmc | 125 | 787 | |
 
 With the width fixed, the two cost the same number of log-probabilities
 per step to within 1.3% (6.96 and 6.88 at a width of 1 on the Rosenbrock
@@ -163,7 +186,7 @@ algorithm. Where they differ, it's because tuning settles on a different
 width. zeus stops tuning after a few dozen steps, at a width that varies
 from run to run (it picks pairs of walkers with Python's own `random`,
 which numpy's seed doesn't control; an earlier run of the same study gave
-1287 on the Rosenbrock density), whereas this crate tunes for `tune`
+1287 on the Rosenbrock density), whereas rustellar-mcmc tunes for `tune`
 steps. Balancing expansions and contractions isn't optimal, though: on
 the curved Rosenbrock density, a fixed width of 2 needs 2.4 times fewer
 log-probabilities than the tuned width (zeus's tuned differential move
@@ -171,18 +194,18 @@ likewise needs more than its fixed-width Gaussian one), and on the normal
 the fixed width costs nothing extra. On the transit, zeus needs 10% to
 20% fewer log-probabilities per independent sample, but each one costs
 four times as much. Its 43.6 ms per independent sample (one thread) is
-3.3 times slower than this crate's tuned slice move on one thread
+3.3 times slower than rustellar-mcmc's tuned slice move on one thread
 (13.1 ms) and 11 times slower than on four threads (3.9 ms). Both are
 slower on this posterior than differential evolution.
 
-## The transit posterior against emcee with batman
+### The transit posterior against emcee with batman
 
 The test case is one hot Jupiter transit (500 points, 0.0006 d apart,
 white noise of 1e-3; `k` 0.1, `a / R*` 10, `b` 0.3), with t0, k, a/R*, b,
 q1, q2 and the baseline free under uniform priors. The reference is emcee
 3.1.6 with batman 2.5.1, using the stretch move with 40 walkers for
 60,000 steps: 2.4 million log-probabilities in 137 s, with
-autocorrelation times from 170 steps (t0) to 620 (b). This crate uses
+autocorrelation times from 170 steps (t0) to 620 (b). rustellar-mcmc uses
 differential evolution with 40 walkers started from the fit's
 covariance, for 30,000 steps with the first 5,000 discarded. Over 30
 seeds, every 16th, 50th and 84th percentile of every coordinate and of
@@ -193,7 +216,7 @@ what the two chains' Monte Carlo errors allow. The test
 library rounds differently and so draws a different chain from the same
 seed.
 
-## Grazing and eccentric transits against zeus
+### Grazing and eccentric transits against zeus
 
 Two harder posteriors, each sampled with 40 walkers started from the fit,
 using differential evolution with the snooker move a fifth of the time:
@@ -213,19 +236,21 @@ from the pooled result (`tests/reference/<case>_spread.csv`).
 emcee 3.1.6 isn't used as the reference here. On the eccentric
 posterior, four chains of its differential-evolution moves (300,000 steps
 each) agreed with each other, but all of them missed a tail of the
-distribution: q2 above 0.4, and sqrt(e) sin w below zero. zeus and this
-crate both find that tail from any starting point, and their
+distribution: q2 above 0.4, and sqrt(e) sin w below zero. zeus and
+rustellar-mcmc both find that tail from any starting point, and their
 log-probabilities agree to 0.002 at the same points. emcee's stretch move
 mixes too slowly on either posterior.
 
-Gaps between this crate's percentiles and the reference's, in the
-reference's standard deviations and after subtracting its own spread,
-over 30 seeds:
+Gaps between rustellar-mcmc's percentiles and zeus's, in zeus's standard
+deviations and after subtracting its own spread, over 30 seeds (lower is
+better):
 
-| | 16th to 84th, median / worst | 2.5th and 97.5th, median / worst | Test allows |
-|---|---|---|---|
-| Grazing | 0.003 / 0.081 | 0.010 / 0.03 | 0.15 / 0.3 |
-| Eccentric | 0.19 / 0.37 | 0.34 / 0.74 | 0.5 / 1.0 |
+| Posterior | Percentiles | Median gap | Worst gap | The test allows |
+|---|---|--:|--:|--:|
+| Grazing | 16th to 84th | 0.003 | 0.081 | 0.15 |
+| | 2.5th and 97.5th | 0.010 | 0.03 | 0.3 |
+| Eccentric | 16th to 84th | 0.19 | 0.37 | 0.5 |
+| | 2.5th and 97.5th | 0.34 | 0.74 | 1.0 |
 
 The grazing figures leave out 2 of the 30 seeds. In each of those, one
 walker spent the whole run stuck in a narrow region where the planet
@@ -238,47 +263,49 @@ On the eccentric orbit, the lower tail of t0 and sqrt(e) sin w mix slowly
 in both samplers; in zeus their autocorrelation times reach 10,000 to
 27,000 steps.
 
-## Time per independent sample
+### Time per independent sample
 
 The hot Jupiter posterior again, with 40 walkers and 30,000 steps (the
 first 5,000 discarded). Time per independent sample is the run time
-divided by 40 × 25,000 / (largest autocorrelation time). emcee 3.1.6 runs
-with batman 2.5.1 and with PyTransit 2.6.18 (its quadratic model, within
-3e-8 of batman's), and this crate on 1 and 4 threads (`tests/study.rs`;
+divided by 40 × 25,000 / (largest autocorrelation time); lower is better,
+and the fastest for each move is in **bold**. emcee 3.1.6 runs with
+batman 2.5.1 and with PyTransit 2.6.18 (its quadratic model, within 3e-8
+of batman's), and rustellar-mcmc on 1 and 4 threads (`tests/study.rs`;
 `cargo validate speed mcmc` reruns the table).
 
 | Sampler | Move | tau | ms per independent sample |
 |---|---|--:|--:|
-| emcee + batman | stretch | 552 | 39 |
-| emcee + batman | DE | 239 | 16 |
+| rustellar-mcmc, 1 thread | stretch | 520 | 7.9 |
+| rustellar-mcmc, 4 threads | stretch | 520 | **2.7** |
 | emcee + PyTransit | stretch | 543 | 24 |
-| emcee + PyTransit | DE | 231 | 9.4 |
+| emcee + batman | stretch | 552 | 39 |
+| rustellar-mcmc, 1 thread | differential evolution | 241 | 3.3 |
+| rustellar-mcmc, 4 threads | differential evolution | 241 | **1.2** |
+| emcee + PyTransit | differential evolution | 231 | 9.4 |
+| emcee + batman | differential evolution | 239 | 16 |
+| rustellar-mcmc, 1 thread | slice | 140 | 12 |
+| rustellar-mcmc, 4 threads | slice | 140 | **3.6** |
 | zeus 2.5.4 + batman | slice | 128 | 44 |
-| this crate, 1 thread | stretch | 520 | 7.9 |
-| this crate, 1 thread | DE | 241 | 3.3 |
-| this crate, 1 thread | slice | 140 | 12 |
-| this crate, 4 threads | stretch | 520 | 2.7 |
-| this crate, 4 threads | DE | 241 | 1.2 |
-| this crate, 4 threads | slice | 140 | 3.6 |
 
 The autocorrelation times match emcee's for each move, and each
 log-probability costs a third of PyTransit's and a fifth of batman's
-under emcee. So on one thread this crate needs 2.8 to 4.9 times less time
-per independent sample, and on four threads 8 to 14 times less. The slice
-move mixes best per step but needs 864 log-probabilities per independent
-sample against differential evolution's 289, so on a cheap posterior like
-this one differential evolution is faster.
+under emcee. So on one thread rustellar-mcmc needs 2.8 to 4.9 times less
+time per independent sample, and on four threads 8 to 14 times less. The
+slice move mixes best per step but needs 864 log-probabilities per
+independent sample against differential evolution's 289, so on a cheap
+posterior like this one differential evolution is faster.
 
-## Threads
+### Threads
 
 A transit posterior (t0, k, a/R*, b, q1, q2 and the baseline free; 40
 walkers, the stretch move, 1000 steps; `tests/study.rs`) on a 16-thread
-machine. The chains are bit-identical at every thread count.
+machine: the time on one thread, and how many times faster each thread
+count runs. The chains are bit-identical at every thread count.
 
-| Points | 1 thread | 2 | 4 | 8 | 16 |
-|---|---|---|---|---|---|
-| 500 | 0.55 s | 1.8 times faster | 2.9 | 2.9 | 1.4 |
-| 5000 | 6.4 s | 1.9 | 3.6 | 5.6 | 5.8 |
+| Points | Time on 1 thread | 2 threads | 4 threads | 8 threads | 16 threads |
+|---|--:|--:|--:|--:|--:|
+| 500 | 0.55 s | 1.8× | **2.9×** | **2.9×** | 1.4× |
+| 5000 | 6.4 s | 1.9× | 3.6× | 5.6× | **5.8×** |
 
 Each half-step has only 20 log-probabilities to share out, so when they're
 cheap the threads soon spend more time waiting than working. A few

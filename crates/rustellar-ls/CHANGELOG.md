@@ -31,6 +31,9 @@ All notable changes to this crate are recorded here. The format follows
   digits at any independence, where it lost about a rounding of the terms
   over the independence (3e-14 of the peak on three points). The power at
   every other frequency is unchanged, bit for bit.
+- README: the comparisons with other packages are in one section, How it
+  compares, with each package in its own row or column, named in full, and
+  the better value in bold.
 
 ## 0.1.0 - 2026-11-23
 

@@ -103,18 +103,8 @@ period is the same as exact rational arithmetic over every box, to 1e-12,
 on sparse curves of 63 to 73 points over 2000 days (`tests/sparse.rs`). It
 runs on the CPU.
 
-Against Sparse BLS itself (Java, commit 4cb8dcb, on its own settings: 19,901
-frequencies from 0.01 to 2 per day, 3 points or more, boxes up to 0.15
-P^(1/3) days), on six of those curves: the power is never lower, and the
-same to 3e-12 at 84 to 93% of the periods. Elsewhere it is higher, because
-Sparse BLS takes a box's length from halfway between the points either side,
-so it skips some boxes that fit; exact arithmetic over each method's boxes
-gives each one's power. Seconds a search, best of five, on the machine of
-the speed table below (Java 24):
-
-| | Sparse BLS | rustellar-bls, 1 thread | rustellar-bls, 16 threads |
-|---|--:|--:|--:|
-| 63 to 73 points, 19,901 periods | 0.32 to 0.40 | 0.10 to 0.12 | 0.016 to 0.021 |
+For the comparison with Sparse BLS, see [Against Sparse
+BLS](#against-sparse-bls).
 
 The grid matters more than the search here. On 300 transits injected into
 such curves (signal to noise 8 to 14, at least 3 points in transit, 0.5 to
@@ -150,57 +140,75 @@ told from noise on that sampling. On 100 transits injected into such curves
 | 0.1 or less | 37 | 2 | 12 |
 | 1/51 (no shuffle reached it) | 26 | 0 | 1 |
 
-## Accuracy
+## How it compares
 
-**Injection and recovery.** 4,000 box-shaped transits in two independent
+Against astropy 7.2.0's `BoxLeastSquares` for accuracy and speed, with
+transitleastsquares 1.32 on subsets, and against Sparse BLS on sparse
+light curves. Each package has its own row or column, named in full, and
+the better result is in **bold**.
+
+### Accuracy against astropy
+
+#### Injection and recovery
+
+4,000 box-shaped transits in two independent
 sets, in simulated TESS, Kepler-like and ground-based light curves (signal
 to noise 5 to 100). Both searches run blind over the same Ofir grid and
 durations. A transit counts as recovered when the best period is within 1%.
-Medians over the recovered transits:
+**Recovered**: how many each search found (higher is better). The other
+columns are median errors over the recovered transits (lower is better):
 
-| | Recovered | Period (relative) | Mid-transit time (days) | Depth (relative) |
-|---|---|---|---|---|
-| rustellar-bls, first 1,000 | 928 | 2.6e-4 | 1.9e-3 | 0.037 |
-| astropy 7.2.0 (fast), first 1,000 | 917 | 3.4e-4 | 3.2e-3 | 0.055 |
-| rustellar-bls, wide 3,000 | 2,777 | 2.2e-4 | 1.8e-3 | 0.044 |
-| astropy 7.2.0 (fast), wide 3,000 | 2,768 | 3.4e-4 | 3.6e-3 | 0.062 |
+| Set | Search | Recovered | Period (relative) | Mid-transit time (days) | Depth (relative) |
+|---|---|--:|--:|--:|--:|
+| First 1,000 | rustellar-bls | **928** | **2.6e-4** | **1.9e-3** | **0.037** |
+| | astropy 7.2.0 (fast) | 917 | 3.4e-4 | 3.2e-3 | 0.055 |
+| Wide 3,000 | rustellar-bls | **2,777** | **2.2e-4** | **1.8e-3** | **0.044** |
+| | astropy 7.2.0 (fast) | 2,768 | 3.4e-4 | 3.6e-3 | 0.062 |
 
 The errors are lower than astropy's in every survey and signal-to-noise
-group of both sets. Recovery is a tie: 51 transits only this crate found and
-31 only astropy did, which is not significant at 1%. On a subset of 250,
-transitleastsquares 1.32 recovered exactly as many; this crate's
+group of both sets. Recovery is a tie: 51 transits only rustellar-bls found
+and 31 only astropy did, which is not significant at 1%. On a subset of 250,
+transitleastsquares 1.32 recovered exactly as many; rustellar-bls's
 mid-transit time and depth errors are lower (1.6e-3 days against 4.9e-3 on
 the first set), and its period error is about the same.
 
-**Limb-darkened transits.** Real transits are rounded, which favours
-transitleastsquares. 1,000 transits from the Mandel & Agol model (quadratic
-limb darkening, impact parameters 0 to 1), plus 1,000 light curves of pure
-noise to set each search's detection threshold for 1% false alarms:
+#### Limb-darkened transits
 
-| | Recovered | Period | Mid-transit time (days) |
-|---|---|---|---|
-| rustellar-bls | 790 | 2.5e-4 | 1.8e-3 |
+Real transits are rounded, which favours transitleastsquares. 1,000
+transits from the Mandel & Agol model (quadratic limb darkening, impact
+parameters 0 to 1), plus 1,000 light curves of pure noise to set each
+search's detection threshold for 1% false alarms. Recovered: higher is
+better; median errors: lower is better.
+
+| Search | Recovered | Period (relative) | Mid-transit time (days) |
+|---|--:|--:|--:|
+| rustellar-bls | 790 | **2.5e-4** | **1.8e-3** |
 | astropy 7.2.0 (fast) | 790 | 2.7e-4 | 2.6e-3 |
 
-On a subset of 252, transitleastsquares recovered 212 to this crate's 200,
-since it fits a limb-darkened shape instead of a box. Its period error is
-the same as this crate's (2.5e-4) and its mid-transit time error is larger
-(2.8e-3 days against 1.5e-3).
+On a subset of 252, transitleastsquares recovered 212 to rustellar-bls's
+200, since it fits a limb-darkened shape instead of a box. Its period
+error is the same as rustellar-bls's (2.5e-4) and its mid-transit time
+error is larger (2.8e-3 days against 1.5e-3).
 
-**Against brute force.** On 36 survey light curves at 864 periods, the
+#### Against brute force
+
+On 36 survey light curves at 864 periods, the
 exact search never finds lower power than astropy's brute-force (`slow`)
 method, and finds higher power at 788 of them.
 
-**Rounding.** On 234,000 and 1,008,000 points, the depth, signal-to-noise
-ratio and power of the reported boxes are compared with their values in
-exact rational arithmetic. This crate's largest relative error is 2.0e-15,
+#### Rounding
+
+On 234,000 and 1,008,000 points, the depth, signal-to-noise ratio and
+power of the reported boxes are compared with their values in exact
+rational arithmetic. rustellar-bls's largest relative error is 2.0e-15,
 within a bound derived from the data. astropy's grows with the period, to
 3.0e-13 at 400 days, because it adds up large running totals without
 compensation.
 
-## Speed
+### Speed against astropy
 
-Seconds per search over 12 durations, on an AMD Ryzen 7 5700G (8 cores, 16
+Seconds per search over 12 durations (lower is better; the fastest in
+**bold**), on an AMD Ryzen 7 5700G (8 cores, 16
 threads), Rust 1.99. astropy 7.2.0 (`fast`, oversampling 10) runs on one
 thread. The rustellar-bls columns do not refine the peaks (`refine 0`).
 Refining five takes 0.04 to 0.07 seconds more on one sector, 1.0 (16
@@ -210,16 +218,33 @@ light curves are the survey's: one TESS sector at 2-minute cadence
 30 minutes (66,253). Ofir's grid runs from 0.6 days (to 100 days for
 Kepler).
 
-| | Periods | astropy | rustellar-bls, 1 thread | rustellar-bls, 16 threads |
+| Light curve | Periods | astropy 7.2.0 | rustellar-bls, 1 thread | rustellar-bls, 16 threads |
 |---|--:|--:|--:|--:|
-| 1 sector | 10,000 | 4.23 | 1.40 | 0.202 |
-| 1 sector, Ofir | 2,353 | 0.767 | 0.287 | 0.0426 |
-| 13 sectors, Ofir | 42,692 | 88.8 | 47.4 | 7.02 |
-| Kepler, Ofir | 166,108 | 200 | 81.8 | 11.8 |
+| 1 sector | 10,000 | 4.23 | 1.40 | **0.202** |
+| 1 sector, Ofir | 2,353 | 0.767 | 0.287 | **0.0426** |
+| 13 sectors, Ofir | 42,692 | 88.8 | 47.4 | **7.02** |
+| Kepler, Ofir | 166,108 | 200 | 81.8 | **11.8** |
 
 `cargo validate speed bls` reruns the rustellar-bls columns and prints
 them beside astropy's recorded times. `cargo bench -p rustellar-bls` runs
 the 16-thread cases alone.
+
+### Against Sparse BLS
+
+Sparse BLS (Java, commit 4cb8dcb) on its own settings (19,901
+frequencies from 0.01 to 2 per day, 3 points or more, boxes up to 0.15
+P^(1/3) days), on six of the curves in
+[Sparse light curves](#sparse-light-curves): rustellar-bls's power is
+never lower, and the same to 3e-12 at 84 to 93% of the periods. Elsewhere
+it is higher, because Sparse BLS takes a box's length from halfway between
+the points either side, so it skips some boxes that fit; exact arithmetic
+over each method's boxes gives each one's power. Seconds a search (lower
+is better), best of five, on the machine of the astropy table above
+(Java 24):
+
+| Light curves | Sparse BLS | rustellar-bls, 1 thread | rustellar-bls, 16 threads |
+|---|--:|--:|--:|
+| 63 to 73 points, 19,901 periods | 0.32 to 0.40 | 0.10 to 0.12 | **0.016 to 0.021** |
 
 ### On a GPU
 
@@ -252,15 +277,15 @@ How the results stay identical:
 A missing GPU or CUDA driver never causes a panic. The kernels are
 compiled once per program (a quarter of a second), and each light curve's
 points are copied to the GPU on its first search there (tens of
-milliseconds). Seconds per search on an RTX 3060 Ti, next to the same
-16-thread CPU timed in the same run (a separate run from the table above,
-so the CPU times differ from it by up to 20%):
+milliseconds). Seconds per search (lower is better) on an RTX 3060 Ti,
+next to the same 16-thread CPU timed in the same run (a separate run from
+the table above, so the CPU times differ from it by up to 20%):
 
-| | GPU, refine 0 | GPU, refine 5 | 16 threads, refine 0 | 16 threads, refine 5 |
+| Light curve | GPU, refine 0 | 16 threads, refine 0 | GPU, refine 5 | 16 threads, refine 5 |
 |---|--:|--:|--:|--:|
-| 1 sector, Ofir | 0.012 | 0.046 | 0.047 | 0.115 |
-| 13 sectors, Ofir | 0.94 | 1.35 | 8.3 | 9.3 |
-| Kepler, Ofir | 1.82 | 1.95 | 12.8 | 13.0 |
+| 1 sector, Ofir | **0.012** | 0.047 | **0.046** | 0.115 |
+| 13 sectors, Ofir | **0.94** | 8.3 | **1.35** | 9.3 |
+| Kepler, Ofir | **1.82** | 12.8 | **1.95** | 13.0 |
 
 For many light curves at once, run one search per thread (16 threads,
 a new `Bls` for each curve, refine 5, six durations); the searches share
@@ -268,10 +293,10 @@ the GPU. Seconds per light curve:
 
 | Light curve | Points | Periods | GPU | CPU |
 |---|--:|--:|--:|--:|
-| 30-minute sector | 1,162 | 2,438 | 0.005 | 0.010 |
-| Two 30-minute sectors | 2,339 | 5,510 | 0.011 | 0.031 |
-| Kepler quarter, half kept | 2,049 | 9,046 | 0.016 | 0.061 |
-| 2-minute sector | 18,000 | 2,353 | 0.026 | 0.075 |
+| 30-minute sector | 1,162 | 2,438 | **0.005** | 0.010 |
+| Two 30-minute sectors | 2,339 | 5,510 | **0.011** | 0.031 |
+| Kepler quarter, half kept | 2,049 | 9,046 | **0.016** | 0.061 |
+| 2-minute sector | 18,000 | 2,353 | **0.026** | 0.075 |
 
 ## Limits
 
