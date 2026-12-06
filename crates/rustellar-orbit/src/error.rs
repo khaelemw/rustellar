@@ -35,6 +35,8 @@ pub enum OrbitError {
     Index,
     /// No more velocities than parameters fitted.
     TooFewPoints,
+    /// A prior's bounds or scales are not valid.
+    Prior,
 }
 
 impl fmt::Display for OrbitError {
@@ -47,6 +49,7 @@ impl fmt::Display for OrbitError {
             Self::NoData => write!(f, "there are no data"),
             Self::Errors => write!(f, "the standard errors must be finite and positive"),
             Self::Index => write!(f, "no such orbit, dataset or parameter in the fit"),
+            Self::Prior => write!(f, "the prior's bounds or scales are not valid"),
             Self::TooFewPoints => write!(f, "there must be more velocities than parameters fitted"),
         }
     }

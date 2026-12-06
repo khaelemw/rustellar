@@ -4,7 +4,8 @@
 //! anomaly's sine and cosine, or the true anomaly).
 //!
 //! Then the radial-velocity fits of rustellar-orbit's reference test,
-//! against scipy fitting exoplanet-core's model from the same guesses.
+//! against scipy fitting exoplanet-core's model from the same guesses; and
+//! The Joker's marginal likelihoods against thejoker's.
 
 use std::f64::consts::PI;
 use std::fmt::Write;
@@ -12,7 +13,7 @@ use std::num::NonZeroUsize;
 
 use std::time::Instant;
 
-use rustellar_orbit::{Kepler, Orbit, RvData, RvFit};
+use rustellar_orbit::{Joker, JokerPrior, Kepler, Orbit, RvData, RvFit};
 
 use super::{Reference, best, package, seconds};
 
@@ -189,6 +190,82 @@ pub fn rv_report(timings: &[Timing], references: &[Reference]) -> String {
             case.trim_start_matches("rv ").replace('_', " "),
             ms(Some(*s)),
             ms(seconds(references, "scipy", case)),
+        )
+        .expect("a string");
+    }
+    out
+}
+
+const JOKER_CASES: &str = include_str!("../../../rustellar-orbit/tests/reference/joker_cases.csv");
+const JOKER_POINTS: &str =
+    include_str!("../../../rustellar-orbit/tests/reference/joker_points.csv");
+
+/// The prior samples per Joker timing, as the reference script.
+pub const JOKER_SAMPLES: usize = 65_536;
+
+/// thejoker's times, as the script that ran them recorded them.
+#[must_use]
+pub fn joker_reference() -> &'static str {
+    include_str!("../../data/speed_orbit_joker.csv")
+}
+
+/// The Joker's marginal likelihoods over [`JOKER_SAMPLES`] prior samples
+/// on one thread, for the single and trend cases of rustellar-orbit's
+/// reference test: the best of `repeats`.
+///
+/// # Panics
+///
+/// If the reference files are malformed.
+#[must_use]
+pub fn run_joker(repeats: usize) -> Vec<Timing> {
+    let rows = |csv: &'static str| {
+        csv.lines()
+            .skip(1)
+            .map(|l| l.split(',').collect::<Vec<_>>())
+    };
+    let num = |s: &str| -> f64 { s.parse().expect("a number") };
+    ["single", "trend"]
+        .iter()
+        .map(|&name| {
+            let c = rows(JOKER_CASES).find(|r| r[0] == name).expect("a case");
+            let points: Vec<Vec<&str>> = rows(JOKER_POINTS).filter(|r| r[0] == name).collect();
+            let col = |i: usize| points.iter().map(|r| num(r[i])).collect::<Vec<f64>>();
+            let data = RvData::new(col(2), col(3), col(4)).expect("valid");
+            let mut prior = JokerPrior::new(num(c[2]), num(c[3]), num(c[4]), num(c[5]), num(c[6]))
+                .expect("valid");
+            if !c[7].is_empty() {
+                prior = prior.with_trend(num(c[7])).expect("valid");
+            }
+            let joker = Joker::new(vec![data], prior)
+                .expect("data")
+                .with_reference_time(0.0)
+                .expect("finite");
+            let samples = joker.prior_samples(JOKER_SAMPLES, 1);
+            let run = || joker.marginal_log_likelihoods(&samples, NonZeroUsize::MIN);
+            (format!("joker {name}"), best(repeats, 1, run))
+        })
+        .collect()
+}
+
+/// The README's Joker table: nanoseconds per prior sample.
+#[must_use]
+pub fn joker_report(timings: &[Timing], references: &[Reference]) -> String {
+    let thejoker = package(references, "thejoker");
+    let mut out = format!("| Case | rustellar-orbit | {thejoker} |\n|---|--:|--:|\n");
+    #[allow(clippy::cast_precision_loss)]
+    let per = |s: Option<f64>| {
+        s.map_or_else(
+            || "-".to_owned(),
+            |s| format!("{:.0} ns", s * 1e9 / JOKER_SAMPLES as f64),
+        )
+    };
+    for (case, s) in timings {
+        writeln!(
+            out,
+            "| {} | {} | {} |",
+            case.trim_start_matches("joker "),
+            per(Some(*s)),
+            per(seconds(references, "thejoker", case)),
         )
         .expect("a string");
     }

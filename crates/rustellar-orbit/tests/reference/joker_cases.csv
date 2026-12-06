@@ -1,0 +1,4 @@
+case,datasets,period_min,period_max,sigma_k0,p0,sigma_v,sigma_trend
+single,1,2.0,1000.0,30.0,365.0,50.0,
+trend,1,2.0,1000.0,30.0,365.0,50.0,0.05
+two_datasets,2,2.0,1000.0,30.0,365.0,50.0,
