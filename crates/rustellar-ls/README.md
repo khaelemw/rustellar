@@ -57,8 +57,8 @@ particular instrument.
 - `Multiband`: one periodogram over several bands of one star (VanderPlas
   & Ivezić 2015), each band with its own offset, and either one sinusoid
   for every band or each band its own (`BandModel`); its power, peaks and
-  each band's sinusoid, exactly, and its power on an even grid within a
-  tolerance (`Multiband::power_fast`).
+  each band's sinusoid, exactly, its power on an even grid within a
+  tolerance (`Multiband::power_fast`), and its false-alarm probabilities.
 
 ## Accuracy
 
@@ -264,6 +264,33 @@ multiband `fast` method adds the bands' fast periodograms with independent
 sinusoids only, and weights each band by the sum of its squared powers
 rather than its chi-squared, so its power is not the multiband
 least-squares power (0.04 off at a peak of 0.97 on three unequal bands).
+
+`Multiband::false_alarm_probability` and `false_alarm_level` take the
+same methods as for one band. For the shared sinusoid it is Baluev
+(2008), with the reference fit holding each band's offset: `N - B` and
+`N - B - 2` degrees of freedom for `B` bands and `N` points. The
+effective number of frequencies comes from the variance of all the times,
+since the sinusoid's phase must hold across every band; the offsets take
+out constants, not the gaps between bands. For independent sinusoids the
+standard power at one frequency follows a beta distribution whose first
+parameter is the number of bands, so its tail is a finite sum: `Single`
+is exact and `Naive` counts `f_max T` frequencies. Baluev's and Davies's
+bounds are for one sinusoid, so they return an error here. Compared with
+the same formulas at 40 digits (mpmath's incomplete beta and gamma
+functions for the independent tails) on the five cases plus three bands
+of 20,000 points, from 0.5 down to 1e-40, the largest relative error is
+7e-14 in probability and 1e-14 in level.
+
+In 3,000 simulations of Gaussian noise on two bands of 30 points, 15 days
+each and 45 days apart:
+- The shared Baluev level for 0.1 and 0.01 is exceeded 0.056 and 0.0057
+  of the time: an upper bound, within a factor of 2 across the gap.
+- With the variance taken within each band instead, it is exceeded 0.30
+  and 0.038 of the time, so that choice would understate the probability
+  several times over.
+- At one fixed frequency, the exact levels for 0.5, 0.1 and 0.01 are
+  exceeded 0.512, 0.103 and 0.0107 of the time (shared) and 0.498, 0.108
+  and 0.0120 (independent).
 
 ```rust
 use rustellar_ls::{BandModel, Frequencies, LightCurve, Mean, Multiband, Normalization};
