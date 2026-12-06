@@ -77,7 +77,7 @@ pub fn tables(markdown: &str) -> Vec<Table> {
 #[must_use]
 pub fn seconds(cell: &str) -> Option<f64> {
     let t = cell.trim().trim_end_matches(['†', '*']).trim();
-    let (number, scale) = [("µs", 1e-6), ("ms", 1e-3), (" s", 1.0)]
+    let (number, scale) = [("ns", 1e-9), ("µs", 1e-6), ("ms", 1e-3), (" s", 1.0)]
         .into_iter()
         .find_map(|(unit, scale)| t.strip_suffix(unit).map(|n| (n, scale)))?;
     number
@@ -134,6 +134,7 @@ fn number(cell: &str) -> Option<f64> {
 pub fn merge(runs: &[String]) -> (String, Vec<(String, f64)>) {
     let first = runs.first().expect("a run");
     let parsed: Vec<Vec<Table>> = runs.iter().map(|r| tables(r)).collect();
+    let names = prefixes(&parsed[0]);
     let mut spreads = Vec::new();
     let mut merged = String::new();
     let mut table_index = 0;
@@ -159,7 +160,8 @@ pub fn merge(runs: &[String]) -> (String, Vec<(String, f64)>) {
                         sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
                         let (best, written) = sorted[0];
                         let median = sorted[sorted.len() / 2].0;
-                        spreads.push((key(base, r, c), (median - best) / best));
+                        spreads
+                            .push((key(&names[table_index], base, r, c), (median - best) / best));
                         out_row.push(written.clone());
                     } else {
                         out_row.push(cell.clone());
@@ -195,11 +197,41 @@ fn row_name(table: &Table, row: usize) -> String {
         .map_or_else(|| name(cells, cells.len()), |(_, mine)| mine)
 }
 
-/// A cell's name: its headings, its row's name and its column's header.
-fn key(table: &Table, row: usize, column: usize) -> String {
+/// Each table's part of its cells' names: its headings; where other tables
+/// share them, its header row as well, and its number among those whose
+/// header rows match too. A table alone under its headings keeps the
+/// headings only, so names stay the same as runs gain tables elsewhere.
+fn prefixes(tables: &[Table]) -> Vec<String> {
+    tables
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let headings = t.headings.join(" / ");
+            let shared: Vec<usize> = (0..tables.len())
+                .filter(|&j| tables[j].headings == t.headings)
+                .collect();
+            if shared.len() == 1 {
+                return headings;
+            }
+            let same: Vec<usize> = shared
+                .into_iter()
+                .filter(|&j| tables[j].header == t.header)
+                .collect();
+            let mut prefix = format!("{headings} [{}]", t.header.join(", "));
+            if same.len() > 1 {
+                let n = same.iter().position(|&j| j == i).unwrap_or(0) + 1;
+                write!(prefix, " #{n}").expect("a string");
+            }
+            prefix
+        })
+        .collect()
+}
+
+/// A cell's name: its table's prefix (see [`prefixes`]), its row's name and
+/// its column's header.
+fn key(prefix: &str, table: &Table, row: usize, column: usize) -> String {
     format!(
-        "{} / {} / {}",
-        table.headings.join(" / "),
+        "{prefix} / {} / {}",
         row_name(table, row),
         table.header.get(column).map_or("", String::as_str)
     )
@@ -223,10 +255,11 @@ pub struct Change {
 pub fn diff(old: &str, new: &str, tolerance: &dyn Fn(&str) -> f64) -> Vec<Change> {
     let index = |md: &str| {
         let mut cells = Vec::new();
-        for t in tables(md) {
+        let parsed = tables(md);
+        for (t, prefix) in parsed.iter().zip(prefixes(&parsed)) {
             for (r, row) in t.rows.iter().enumerate() {
                 for (c, cell) in row.iter().enumerate().skip(1) {
-                    cells.push((key(&t, r, c), cell.clone(), time(&t, r, c)));
+                    cells.push((key(&prefix, t, r, c), cell.clone(), time(t, r, c)));
                 }
             }
         }
