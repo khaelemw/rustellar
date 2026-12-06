@@ -451,7 +451,17 @@ fn speed_report(name: &str, threads: NonZeroUsize) -> String {
             &mcmc::run(&mcmc::light_curve(), threads, mcmc::RUN),
             &references(mcmc::reference()),
         ),
-        "orbit" => orbit::report(&orbit::run(7), &references(orbit::reference())),
+        "orbit" => {
+            let kepler = orbit::report(&orbit::run(7), &references(orbit::reference()));
+            let rv = orbit::rv_report(
+                &orbit::run_rv(&orbit::rv_cases(), 7, 0.2),
+                &references(orbit::rv_reference()),
+            );
+            format!(
+                "{kepler}
+{rv}"
+            )
+        }
         _ => tls::report(
             &{
                 let mut timings = tls::run(&tls::cases(), threads);

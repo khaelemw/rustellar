@@ -21,12 +21,33 @@ use std::fmt;
 pub enum OrbitError {
     /// The eccentricity is not in `[0, 1)` (or is NaN).
     Eccentricity,
+    /// The period is not finite and positive.
+    Period,
+    /// A value is not finite.
+    NotFinite,
+    /// Inputs that go together are not as long as each other.
+    Lengths,
+    /// There are no data.
+    NoData,
+    /// A velocity's standard error is not finite and positive.
+    Errors,
+    /// An orbit, dataset or parameter that the fit does not have.
+    Index,
+    /// No more velocities than parameters fitted.
+    TooFewPoints,
 }
 
 impl fmt::Display for OrbitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Eccentricity => write!(f, "the eccentricity must be at least 0 and below 1"),
+            Self::Period => write!(f, "the period must be finite and positive"),
+            Self::NotFinite => write!(f, "a value is not finite"),
+            Self::Lengths => write!(f, "inputs that go together differ in length"),
+            Self::NoData => write!(f, "there are no data"),
+            Self::Errors => write!(f, "the standard errors must be finite and positive"),
+            Self::Index => write!(f, "no such orbit, dataset or parameter in the fit"),
+            Self::TooFewPoints => write!(f, "there must be more velocities than parameters fitted"),
         }
     }
 }

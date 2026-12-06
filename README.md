@@ -23,7 +23,7 @@ rustellar = { version = "0.1", features = ["tls", "vet"] }
 | [`rustellar-bls`](crates/rustellar-bls) | `bls` | Box least squares transit search |
 | [`rustellar-detrend`](crates/rustellar-detrend) | `detrend` | Detrending filters (biweight and others) |
 | [`rustellar-mcmc`](crates/rustellar-mcmc) | `mcmc` | Ensemble MCMC, diagnostics and transit posteriors |
-| [`rustellar-orbit`](crates/rustellar-orbit) | `orbit` | Keplerian orbits: Kepler's equation to full precision (unreleased) |
+| [`rustellar-orbit`](crates/rustellar-orbit) | `orbit` | Keplerian orbits: Kepler's equation to full precision, radial-velocity models and fits (unreleased) |
 | [`rustellar-ls`](crates/rustellar-ls) | `ls` | Lomb-Scargle periodogram, peaks, false-alarm probabilities |
 | [`rustellar-tls`](crates/rustellar-tls) | `tls` | Transit least squares |
 | [`rustellar-vet`](crates/rustellar-vet) | `vet` | Vetting candidates: aliases, odd and even depths, coverage |

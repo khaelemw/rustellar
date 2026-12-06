@@ -1,0 +1,8 @@
+case,package,seconds
+rv single,scipy 1.17.1 + exoplanet-core 0.4.0,0.004040895122005434
+rv eccentric,scipy 1.17.1 + exoplanet-core 0.4.0,0.020372711111122044
+rv near_circular,scipy 1.17.1 + exoplanet-core 0.4.0,0.0038963399999920514
+rv high_e,scipy 1.17.1 + exoplanet-core 0.4.0,0.012659866666702631
+rv two_planets_trend,scipy 1.17.1 + exoplanet-core 0.4.0,0.01747022727299323
+rv jitter,scipy 1.17.1 + exoplanet-core 0.4.0,0.1710772000005818
+rv sparse_jitter,scipy 1.17.1 + exoplanet-core 0.4.0,0.038766100000066216
