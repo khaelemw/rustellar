@@ -58,6 +58,17 @@ const SECONDS_PER_DAY: f64 = 86_400.0;
 /// assert!((density.value() - 2.10).abs() < 0.01);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+/// A fit's chi-squared, points and how the solver got there.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Summary {
+    pub(crate) chi_squared: f64,
+    pub(crate) points: usize,
+    pub(crate) iterations: usize,
+    pub(crate) evaluations: usize,
+    pub(crate) jacobians: usize,
+    pub(crate) termination: Termination,
+}
+
 #[derive(Debug, Clone)]
 pub struct FitResult {
     params: TransitParams,
@@ -79,12 +90,39 @@ impl FitResult {
     /// The result at `values` (with `b` signed as fitted), over `free`,
     /// with the solver's `steps` and `solution`.
     pub(crate) fn new(
-        mut values: [f64; COUNT],
+        values: [f64; COUNT],
         free: Vec<Parameter>,
         steps: Vec<f64>,
         solution: Solution,
     ) -> Self {
-        let mut covariance = Covariance::from_r(free.clone(), &solution.r);
+        let covariance = Covariance::from_r(free.clone(), &solution.r);
+        let chi_squared = solution.f.iter().map(|r| r * r).sum();
+        Self::from_parts(
+            values,
+            free,
+            steps,
+            covariance,
+            Summary {
+                chi_squared,
+                points: solution.f.len(),
+                iterations: solution.iterations,
+                evaluations: solution.evaluations,
+                jacobians: solution.jacobians,
+                termination: solution.termination,
+            },
+        )
+    }
+
+    /// The result at `values` (with `b` signed as fitted), over `free`,
+    /// with the differencing `steps`, the `covariance` over `free` and
+    /// the rest in `summary`.
+    pub(crate) fn from_parts(
+        mut values: [f64; COUNT],
+        free: Vec<Parameter>,
+        steps: Vec<f64>,
+        mut covariance: Option<Covariance>,
+        summary: Summary,
+    ) -> Self {
         // Reported as |b|, so its covariances change sign with b.
         let b = Parameter::ImpactParameter.index();
         if values[b] < 0.0 {
@@ -101,12 +139,12 @@ impl FitResult {
             steps,
             free,
             covariance,
-            chi_squared: solution.f.iter().map(|r| r * r).sum(),
-            points: solution.f.len(),
-            iterations: solution.iterations,
-            evaluations: solution.evaluations,
-            jacobians: solution.jacobians,
-            termination: solution.termination,
+            chi_squared: summary.chi_squared,
+            points: summary.points,
+            iterations: summary.iterations,
+            evaluations: summary.evaluations,
+            jacobians: summary.jacobians,
+            termination: summary.termination,
         }
     }
 

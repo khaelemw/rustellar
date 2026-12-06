@@ -62,7 +62,9 @@ pub(crate) struct Problem<'a> {
 }
 
 impl<'a> Problem<'a> {
-    pub(crate) fn new(fit: &TransitFit<'a>, values: [f64; COUNT]) -> Self {
+    /// The residuals of `fit`'s light curve over the parameters `free`
+    /// (indices, ascending), the rest at `values`.
+    pub(crate) fn new(fit: &TransitFit<'a>, values: [f64; COUNT], free: Vec<usize>) -> Self {
         let times = fit.lc.time().to_vec();
         let days = times.iter().map(|t| t.as_days()).collect();
         let threads = fit.threads.get();
@@ -98,7 +100,7 @@ impl<'a> Problem<'a> {
             flux: fit.lc.flux(),
             weight: fit.lc.flux_err().iter().map(|e| e.recip()).collect(),
             values,
-            free: fit.free().iter().map(|p| p.index()).collect(),
+            free,
             physical: fit.bounds == LimbDarkeningBounds::Physical,
             parts,
             rows_out: vec![Vec::new(); threads],
@@ -232,23 +234,42 @@ impl Residuals for Problem<'_> {
             }
             return;
         }
-        // The limb's intensity, 1 - u1 - u2, at zero, by the nearest point
-        // of u1 + u2 = 1 (exactly 1 in floating point, as u1 + (1 - u1)).
-        let excess = *u1 + *u2 - 1.0;
-        if excess > 0.0 {
-            *u1 -= 0.5 * excess;
-            *u2 = 1.0 - *u1;
-        }
-        // For u2 < -1 the intensity first reaches zero inside the disc,
-        // where u1^2 + 4 u2 = 0: past u1 = 2 sqrt(-u2), to that curve's
-        // nearest point.
-        if *u2 < -1.0 && *u1 > 2.0 * (-*u2).sqrt() {
-            (*u1, *u2) = onto_inner_edge(*u1, *u2);
-        }
+        (*u1, *u2) = onto_valid(*u1, *u2, u_free);
         for (xi, &i) in x.iter_mut().zip(&self.free) {
             *xi = v[i];
         }
     }
+}
+
+/// The nearest point to `(u1, u2)` where the intensity is nowhere
+/// negative, moving only the free ones (`free`: whether `u1`, `u2` are).
+pub(crate) fn onto_valid(mut u1: f64, mut u2: f64, free: (bool, bool)) -> (f64, f64) {
+    // The limb's intensity, 1 - u1 - u2, at zero: with both free by the
+    // nearest point of u1 + u2 = 1 (exactly 1 in floating point, as
+    // u1 + (1 - u1)), with one by that one alone.
+    if u1 + u2 > 1.0 {
+        match free {
+            (true, true) => {
+                u1 -= 0.5 * (u1 + u2 - 1.0);
+                u2 = 1.0 - u1;
+            }
+            (true, false) => u1 = 1.0 - u2,
+            (false, true) => u2 = 1.0 - u1,
+            (false, false) => {}
+        }
+    }
+    // For u2 < -1 the intensity first reaches zero inside the disc, where
+    // u1^2 + 4 u2 = 0: past u1 = 2 sqrt(-u2), with both free to that
+    // curve's nearest point, with one onto it along that one.
+    if u2 < -1.0 && u1 > 2.0 * (-u2).sqrt() {
+        match free {
+            (true, true) => (u1, u2) = onto_inner_edge(u1, u2),
+            (true, false) => u1 = 2.0 * (-u2).sqrt(),
+            (false, true) => u2 = -(0.25 * (u1 * u1)),
+            (false, false) => {}
+        }
+    }
+    (u1, u2)
 }
 
 /// The nearest point to `(u1, u2)` of Kipping's (2013) triangle, with

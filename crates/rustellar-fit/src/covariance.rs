@@ -25,32 +25,13 @@ impl Covariance {
     /// From `R` (row-major, upper triangular, over `free`), or `None` where
     /// a pivot is too small against the largest for `R` to be inverted.
     pub(crate) fn from_r(free: Vec<Parameter>, r: &[f64]) -> Option<Self> {
-        let n = free.len();
-        let largest = (0..n).map(|i| r[i * n + i].abs()).fold(0.0, f64::max);
-        #[allow(clippy::cast_precision_loss)]
-        let floor = n as f64 * f64::EPSILON * largest;
-        if (0..n).any(|i| r[i * n + i].abs() <= floor) {
-            return None;
-        }
-        // R^-1, upper triangular, by columns of R X = I.
-        let mut inv = vec![0.0; n * n];
-        for j in 0..n {
-            for i in (0..=j).rev() {
-                let start = if i == j { 1.0 } else { 0.0 };
-                let sum: f64 = (i + 1..=j).map(|k| r[i * n + k] * inv[k * n + j]).sum();
-                inv[i * n + j] = (start - sum) / r[i * n + i];
-            }
-        }
-        // R^-1 R^-T.
-        let mut matrix = vec![0.0; n * n];
-        for i in 0..n {
-            for j in i..n {
-                let c: f64 = (j..n).map(|k| inv[i * n + k] * inv[j * n + k]).sum();
-                matrix[i * n + j] = c;
-                matrix[j * n + i] = c;
-            }
-        }
+        let matrix = inverse_normal(r, free.len())?;
         Some(Self { free, matrix })
+    }
+
+    /// From the matrix itself (row-major, over `free`).
+    pub(crate) const fn from_matrix(free: Vec<Parameter>, matrix: Vec<f64>) -> Self {
+        Self { free, matrix }
     }
 
     /// The covariance's parameters, in [`Parameter::ALL`]'s order.
@@ -122,6 +103,37 @@ impl Covariance {
             }
         }
     }
+}
+
+/// `R^-1 R^-T` for `R` (row-major, upper triangular, `n` by `n`), or
+/// `None` where a pivot is too small against the largest for `R` to be
+/// inverted.
+pub(crate) fn inverse_normal(r: &[f64], n: usize) -> Option<Vec<f64>> {
+    let largest = (0..n).map(|i| r[i * n + i].abs()).fold(0.0, f64::max);
+    #[allow(clippy::cast_precision_loss)]
+    let floor = n as f64 * f64::EPSILON * largest;
+    if (0..n).any(|i| r[i * n + i].abs() <= floor) {
+        return None;
+    }
+    // R^-1, upper triangular, by columns of R X = I.
+    let mut inv = vec![0.0; n * n];
+    for j in 0..n {
+        for i in (0..=j).rev() {
+            let start = if i == j { 1.0 } else { 0.0 };
+            let sum: f64 = (i + 1..=j).map(|k| r[i * n + k] * inv[k * n + j]).sum();
+            inv[i * n + j] = (start - sum) / r[i * n + i];
+        }
+    }
+    // R^-1 R^-T.
+    let mut matrix = vec![0.0; n * n];
+    for i in 0..n {
+        for j in i..n {
+            let c: f64 = (j..n).map(|k| inv[i * n + k] * inv[j * n + k]).sum();
+            matrix[i * n + j] = c;
+            matrix[j * n + i] = c;
+        }
+    }
+    Some(matrix)
 }
 
 /// A value with its standard error.

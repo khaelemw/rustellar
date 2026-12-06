@@ -56,6 +56,7 @@ pub mod diagnostics;
 mod ensemble;
 mod error;
 mod fft;
+mod joint;
 mod moves;
 mod normal;
 mod pool;

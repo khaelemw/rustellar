@@ -36,6 +36,8 @@ pub enum FitError {
     /// The starting parameters put no point in transit, so the transit's
     /// shape cannot be fitted.
     NoPointsInTransit,
+    /// A joint fit was given no light curves.
+    NoLightCurves,
 }
 
 impl fmt::Display for FitError {
@@ -48,6 +50,7 @@ impl fmt::Display for FitError {
             Self::NoPointsInTransit => {
                 write!(f, "the starting parameters put no point in transit")
             }
+            Self::NoLightCurves => write!(f, "at least one light curve is needed"),
         }
     }
 }

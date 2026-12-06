@@ -69,6 +69,13 @@ priors, at a lower cost per independent sample than the Python samplers.
   Mallen-Ornelas 2003). `walkers` draws starting points from the fit's
   best parameters and covariance. Where the posterior is close to
   Gaussian, its spreads match the fit's errors to within a few percent.
+- `transit::JointPosterior`: one transit given several light curves,
+  shared as `rustellar-fit`'s `JointFit` shares them (the orbit, and the
+  radius ratio unless each light curve has its own; limb darkening and
+  baseline each light curve's own), each with its own exposure. Priors go
+  on any `JointCoordinate`, and `walkers` starts from a `JointResult`.
+  With one light curve it is the `TransitPosterior` to the bit; with two,
+  the sum of each one's log-likelihood.
 - `Chain`: every walker's position and log-probability after each step,
   plus acceptance fractions, means, covariance, traces, and the final
   positions for starting another run.

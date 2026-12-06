@@ -30,3 +30,15 @@ fn singular() {
         None
     );
 }
+
+#[test]
+fn from_the_inverse_and_the_matrix() {
+    let r = [2.0, 1.0, 0.0, 4.0];
+    let matrix = crate::covariance::inverse_normal(&r, 2).unwrap();
+    let c = Covariance::from_matrix(FREE.to_vec(), matrix);
+    assert_eq!(Some(c), Covariance::from_r(FREE.to_vec(), &r));
+    assert_eq!(
+        crate::covariance::inverse_normal(&[1.0, 0.0, 0.0, 0.0], 2),
+        None
+    );
+}

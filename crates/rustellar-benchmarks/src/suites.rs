@@ -414,8 +414,16 @@ fn speed_report(name: &str, threads: NonZeroUsize) -> String {
             threads,
         ),
         "fit" => fit::report(
-            &fit::run(&fit::cases(), 7, 0.2),
-            &references(fit::reference()),
+            &{
+                let mut timings = fit::run(&fit::cases(), 7, 0.2);
+                timings.extend(fit::run_joint(&fit::joint_cases(), 7, 0.2));
+                timings
+            },
+            &{
+                let mut all = references(fit::reference());
+                all.extend(references(fit::joint_reference()));
+                all
+            },
         ),
         "ls" => ls::report(
             &ls::run(

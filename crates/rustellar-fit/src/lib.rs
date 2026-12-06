@@ -16,6 +16,10 @@
 //!   Nielsen 1999) with geodesic acceleration (Transtrum & Sethna 2012),
 //!   by QR throughout and a Jacobian from the transit's geometry, giving
 //!   a [`FitResult`].
+//! - [`JointFit`]: one transit fitted to several light curves at once,
+//!   the orbit (and the radius ratio, unless each has its own) shared,
+//!   the limb darkening and baseline each light curve's own, giving a
+//!   [`JointResult`].
 //! - Standard errors and the [`Covariance`] from the fit's `R`, and the
 //!   depth, durations, inclination and stellar density, each an
 //!   [`Estimate`] with its error to first order.
@@ -47,6 +51,7 @@
 mod covariance;
 mod error;
 mod jacobian;
+mod joint;
 mod lm;
 mod parameter;
 mod problem;
@@ -59,6 +64,7 @@ mod tests;
 
 pub use covariance::{Covariance, Estimate};
 pub use error::FitError;
+pub use joint::{JointFit, JointParameter, JointResult};
 pub use lm::Termination;
 pub use parameter::Parameter;
 pub use result::FitResult;
