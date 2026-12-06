@@ -59,7 +59,7 @@ const fn speed(crate_name: &'static str, about: &'static str, minutes: f64) -> S
 }
 
 /// Every suite, accuracy first.
-pub const SUITES: [Suite; 29] = [
+pub const SUITES: [Suite; 30] = [
     accuracy(
         "many",
         "tls",
@@ -231,6 +231,11 @@ pub const SUITES: [Suite; 29] = [
         "time per independent sample against emcee and zeus",
         3.0,
     ),
+    speed(
+        "orbit",
+        "Kepler's equation against exoplanet-core and PyTransit",
+        0.3,
+    ),
 ];
 
 /// The suites of `crate_name` that measure `measure`.
@@ -394,7 +399,7 @@ pub fn run(suite: Suite, settings: &Settings) -> String {
 }
 
 fn speed_report(name: &str, threads: NonZeroUsize) -> String {
-    use speed::{bls, detrend, fit, ls, mcmc, model, references, tls, vet};
+    use speed::{bls, detrend, fit, ls, mcmc, model, orbit, references, tls, vet};
     let start = Instant::now();
     let table = match name {
         "model" => model::report(&model::run(7), &references(model::reference())),
@@ -446,6 +451,7 @@ fn speed_report(name: &str, threads: NonZeroUsize) -> String {
             &mcmc::run(&mcmc::light_curve(), threads, mcmc::RUN),
             &references(mcmc::reference()),
         ),
+        "orbit" => orbit::report(&orbit::run(7), &references(orbit::reference())),
         _ => tls::report(
             &{
                 let mut timings = tls::run(&tls::cases(), threads);

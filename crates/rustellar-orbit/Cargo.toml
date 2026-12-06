@@ -1,0 +1,24 @@
+[package]
+name = "rustellar-orbit"
+description = "Keplerian orbits in pure Rust: Kepler's equation to full precision, for radial velocities and astrometry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["astronomy", "orbit", "kepler", "radial-velocity"]
+categories = ["science", "algorithms", "mathematics"]
+# The published package holds the library and its unit tests, which need no
+# files. The reference data, the integration tests that read it and the
+# benchmarks stay in the source.
+exclude = ["/tests/", "/benches/"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dev-dependencies]
+criterion = { version = "0.7.0", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "kepler"
+harness = false

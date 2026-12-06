@@ -15,6 +15,7 @@
 //! | `ls` | [`ls`] | The Lomb-Scargle periodogram |
 //! | `mcmc` | [`mcmc`] | Ensemble Markov chain Monte Carlo and transit posteriors |
 //! | `vet` | [`vet`] | Vetting candidates: aliases, odd and even depths, coverage |
+//! | `orbit` | [`orbit`] | Keplerian orbits: Kepler's equation to full precision |
 //! | `full` | | Every tool |
 //! | `cuda` | | The `bls` and `tls` searches on an NVIDIA GPU where there is one (Rust 1.88 or later) |
 //!
@@ -85,6 +86,11 @@ pub use rustellar_mcmc as mcmc;
 #[cfg(feature = "model")]
 #[cfg_attr(docsrs, doc(cfg(feature = "model")))]
 pub use rustellar_model as model;
+
+/// Keplerian orbits, from [`rustellar-orbit`](rustellar_orbit).
+#[cfg(feature = "orbit")]
+#[cfg_attr(docsrs, doc(cfg(feature = "orbit")))]
+pub use rustellar_orbit as orbit;
 
 /// Transit least squares, from [`rustellar-tls`](rustellar_tls).
 #[cfg(feature = "tls")]
