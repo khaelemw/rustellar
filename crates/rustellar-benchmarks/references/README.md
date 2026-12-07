@@ -78,6 +78,7 @@ versions gives the same files, to the last digit for the exact
 | `make_orbit_rv_reference.py` | orbit: radial velocities at 40 digits and exoplanet-core's; synthetic fits, exact (mpmath) and by scipy on exoplanet-core's model | `crates/rustellar-orbit/tests/reference/rv_*.csv` |
 | `make_orbit_joker_reference.py` | orbit: The Joker's marginal likelihoods at 40 digits and thejoker's | `crates/rustellar-orbit/tests/reference/joker_*.csv` |
 | `make_orbit_astrometry_reference.py` | orbit: astrometric periodogram trials and linear fits at 50 digits, numpy's and htof's; orvara's orbit offsets | `crates/rustellar-orbit/tests/reference/astrometry_*.csv` |
+| `make_orbit_jitter_reference.py` | orbit: astrometric jitter by maximum and restricted maximum likelihood at 50 digits, and scipy's (BFGS over every parameter; a bounded search in ln s) | `crates/rustellar-orbit/tests/reference/astrometry_jitter*.csv` |
 | `make_joint_posterior_reference.py` | joint: zeus with batman and exoplanet-core on a light curve and two velocity datasets; the log-likelihood exactly (40 digits) and by those packages | `crates/rustellar-joint/tests/reference/joint_*.csv` |
 | `make_joint_astrometry_reference.py` | joint: zeus with numpy and exoplanet-core on positions and two velocity datasets, the background marginalised; the log-likelihood exactly (40 digits) and by those packages | `crates/rustellar-joint/tests/reference/joint_astrometry_*.csv` |
 | `verify_exovetter_odd_even.py` | vet: checks exovetter's odd/even test on its own functions | printed |
@@ -104,6 +105,7 @@ AMD Ryzen 7 5700G.
 | `bench_orbit_rv.py` | scipy's radial-velocity fits on exoplanet-core's model |
 | `bench_orbit_joker.py` | thejoker's marginal likelihoods |
 | `bench_orbit_astrometry.py` | numpy's astrometric periodogram and htof's background fit |
+| `bench_orbit_jitter.py` | scipy's astrometric jitter fits |
 | `bench_joint.py` | the joint log-probability with batman and exoplanet-core |
 | `bench_joint_astrometry.py` | the joint log-probability of astrometry and velocities with numpy and exoplanet-core |
 | `mcmc_transit_speed.py` | emcee with batman and with PyTransit |

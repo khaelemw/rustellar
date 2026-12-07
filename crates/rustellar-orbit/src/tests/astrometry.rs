@@ -2,12 +2,23 @@ use std::f64::consts::{PI, TAU};
 use std::num::NonZeroUsize;
 
 use crate::{
-    AstrometricOrbit, AstrometricParameter, AstrometricPeriodogram, Astrometry, Motion, OrbitError,
+    AstrometricOrbit, AstrometricParameter, AstrometricPeriodogram, Astrometry, JitterEstimate,
+    Motion, OrbitError,
 };
 
-/// Noiseless positions of `orbit` with an offset, a proper motion and a
-/// parallax; with small deterministic perturbations if `noise`.
-fn positions(orbit: &AstrometricOrbit, n: usize, noise: f64) -> Astrometry {
+/// The inputs of [`positions`].
+struct PositionInputs {
+    time: Vec<f64>,
+    ra: Vec<f64>,
+    dec: Vec<f64>,
+    ra_error: Vec<f64>,
+    dec_error: Vec<f64>,
+    correlation: Vec<f64>,
+    pa: Vec<f64>,
+    pd: Vec<f64>,
+}
+
+fn position_inputs(orbit: &AstrometricOrbit, n: usize, noise: f64) -> PositionInputs {
     let time: Vec<f64> = (0..n)
         .map(|i| 13.7 * i as f64 + 0.37 * (i * i % 7) as f64)
         .collect();
@@ -20,11 +31,34 @@ fn positions(orbit: &AstrometricOrbit, n: usize, noise: f64) -> Astrometry {
         ra.push(x + 2.0 + 0.003 * (t - 400.0) + 4.0 * pa[i] + wiggle);
         dec.push(y - 1.0 - 0.002 * (t - 400.0) + 4.0 * pd[i] - 0.7 * wiggle);
     }
-    let corr: Vec<f64> = (0..n).map(|i| 0.3 * ((i % 5) as f64 / 2.0 - 1.0)).collect();
-    Astrometry::positions(time, &ra, &dec, &vec![0.1; n], &vec![0.15; n], Some(&corr))
-        .unwrap()
-        .with_parallax_factors(pa, pd)
-        .unwrap()
+    let correlation: Vec<f64> = (0..n).map(|i| 0.3 * ((i % 5) as f64 / 2.0 - 1.0)).collect();
+    PositionInputs {
+        time,
+        ra,
+        dec,
+        ra_error: vec![0.1; n],
+        dec_error: vec![0.15; n],
+        correlation,
+        pa,
+        pd,
+    }
+}
+
+/// Noiseless positions of `orbit` with an offset, a proper motion and a
+/// parallax; with small deterministic perturbations if `noise`.
+fn positions(orbit: &AstrometricOrbit, n: usize, noise: f64) -> Astrometry {
+    let p = position_inputs(orbit, n, noise);
+    Astrometry::positions(
+        p.time,
+        &p.ra,
+        &p.dec,
+        &p.ra_error,
+        &p.dec_error,
+        Some(&p.correlation),
+    )
+    .unwrap()
+    .with_parallax_factors(p.pa, p.pd)
+    .unwrap()
 }
 
 #[test]
@@ -420,4 +454,315 @@ fn rejects_a_bad_gap() {
             OrbitError::NotFinite
         );
     }
+}
+
+/// Along-scan measurements of `orbit` (if any) with a proper motion and a
+/// parallax, errors from 0.05 to 0.15, and Gaussian noise of standard
+/// deviation `hypot(error, jitter)` from `seed`.
+struct Scan {
+    time: Vec<f64>,
+    abscissa: Vec<f64>,
+    error: Vec<f64>,
+    angle: Vec<f64>,
+    pa: Vec<f64>,
+    pd: Vec<f64>,
+}
+
+impl Scan {
+    fn new(orbit: Option<&AstrometricOrbit>, n: usize, jitter: f64, seed: u64) -> Self {
+        let mut rng = crate::rng::Rng::new(seed);
+        let mut scan = Self {
+            time: vec![],
+            abscissa: vec![],
+            error: vec![],
+            angle: vec![],
+            pa: vec![],
+            pd: vec![],
+        };
+        for _ in 0..n {
+            let t = 1500.0 * rng.unit();
+            let angle = TAU * rng.unit();
+            let e = 0.05 + 0.1 * rng.unit();
+            let (fa, fd) = ((t / 58.1).sin(), 0.4 * (t / 58.1).cos());
+            let (x, y) = orbit.map_or((0.0, 0.0), |o| o.offset(t));
+            let (s, c) = angle.sin_cos();
+            let ra = x + 1.5 + 0.004 * (t - 700.0) + 3.0 * fa;
+            let dec = y - 0.5 - 0.002 * (t - 700.0) + 3.0 * fd;
+            scan.time.push(t);
+            scan.abscissa
+                .push(ra.mul_add(s, dec * c) + e.hypot(jitter) * rng.normal());
+            scan.error.push(e);
+            scan.angle.push(angle);
+            scan.pa.push(fa);
+            scan.pd.push(fd);
+        }
+        scan
+    }
+
+    /// The data, with the abscissae and errors times `scale`.
+    fn data(&self, scale: f64) -> Astrometry {
+        let big = |x: &[f64]| x.iter().map(|v| scale * v).collect::<Vec<f64>>();
+        Astrometry::along_scan(
+            self.time.clone(),
+            &big(&self.abscissa),
+            &big(&self.error),
+            &self.angle,
+        )
+        .unwrap()
+        .with_parallax_factors(self.pa.clone(), self.pd.clone())
+        .unwrap()
+    }
+}
+
+fn noisy_along_scan(
+    orbit: Option<&AstrometricOrbit>,
+    n: usize,
+    jitter: f64,
+    seed: u64,
+) -> Astrometry {
+    Scan::new(orbit, n, jitter, seed).data(1.0)
+}
+#[test]
+fn jitter_zero_is_the_data_as_given() {
+    let truth = AstrometricOrbit::from_campbell(310.0, 0.4, 77.0, 0.5, 1.0, 2.0, 0.6).unwrap();
+    let data = positions(&truth, 40, 0.05);
+    assert_eq!(data.jitter(), 0.0);
+    assert_eq!(data.clone().with_jitter(0.0).unwrap(), data);
+    // A jitter replaces the one before: it does not add to it.
+    let twice = data
+        .clone()
+        .with_jitter(0.3)
+        .unwrap()
+        .with_jitter(0.2)
+        .unwrap();
+    assert_eq!(twice, data.clone().with_jitter(0.2).unwrap());
+    assert_eq!(
+        twice.with_jitter(0.0).unwrap(),
+        data,
+        "the errors as given come back"
+    );
+    for bad in [f64::NAN, -0.1, f64::INFINITY] {
+        assert_eq!(
+            data.clone().with_jitter(bad).unwrap_err(),
+            OrbitError::Jitter
+        );
+    }
+}
+
+#[test]
+fn jitter_is_the_errors_inflated() {
+    // Along-scan: errors sqrt(e^2 + s^2).
+    let raw = Scan::new(None, 80, 0.1, 3);
+    let scan = raw.data(1.0);
+    let inflated: Vec<f64> = raw.error.iter().map(|e| e.hypot(0.2)).collect();
+    let by_hand = Astrometry::along_scan(raw.time.clone(), &raw.abscissa, &inflated, &raw.angle)
+        .unwrap()
+        .with_parallax_factors(raw.pa.clone(), raw.pd.clone())
+        .unwrap();
+    let a = AstrometricPeriodogram::new(scan.with_jitter(0.2).unwrap())
+        .unwrap()
+        .fit_background()
+        .unwrap();
+    let b = AstrometricPeriodogram::new(by_hand)
+        .unwrap()
+        .fit_background()
+        .unwrap();
+    assert!((a.chi_squared() - b.chi_squared()).abs() < 1e-12 * b.chi_squared());
+    assert!((a.log_likelihood() - b.log_likelihood()).abs() < 1e-12 * b.log_likelihood().abs());
+    assert_eq!(a.jitter(), 0.2);
+    assert_eq!(b.jitter(), 0.0);
+    // Positions: both variances gain s^2, the covariance kept.
+    let truth = AstrometricOrbit::from_campbell(310.0, 0.4, 77.0, 0.5, 1.0, 2.0, 0.6).unwrap();
+    let p = position_inputs(&truth, 40, 0.05);
+    let data = positions(&truth, 40, 0.05);
+    let s = 0.07;
+    let sa: Vec<f64> = p.ra_error.iter().map(|e| e.hypot(s)).collect();
+    let sd: Vec<f64> = p.dec_error.iter().map(|e| e.hypot(s)).collect();
+    let rho: Vec<f64> = (0..p.ra.len())
+        .map(|i| p.correlation[i] * p.ra_error[i] * p.dec_error[i] / (sa[i] * sd[i]))
+        .collect();
+    let by_hand = Astrometry::positions(p.time, &p.ra, &p.dec, &sa, &sd, Some(&rho))
+        .unwrap()
+        .with_parallax_factors(p.pa, p.pd)
+        .unwrap();
+    let a = AstrometricPeriodogram::new(data.with_jitter(s).unwrap())
+        .unwrap()
+        .fit(310.0, 0.4, 77.0)
+        .unwrap();
+    let b = AstrometricPeriodogram::new(by_hand)
+        .unwrap()
+        .fit(310.0, 0.4, 77.0)
+        .unwrap();
+    assert!((a.chi_squared() - b.chi_squared()).abs() < 1e-12 * b.chi_squared());
+    assert!((a.log_likelihood() - b.log_likelihood()).abs() < 1e-12 * b.log_likelihood().abs());
+}
+
+#[test]
+fn log_likelihood_is_gaussian() {
+    // Along-scan, no jitter: -chi^2/2 - sum ln e - n ln(2 pi)/2.
+    let raw = Scan::new(None, 60, 0.0, 5);
+    let scan = raw.data(1.0);
+    let logs: f64 = raw.error.iter().map(|e| e.ln()).sum();
+    let fit = AstrometricPeriodogram::new(scan.clone())
+        .unwrap()
+        .fit_background()
+        .unwrap();
+    let expected = -0.5 * fit.chi_squared() - logs - 30.0 * TAU.ln();
+    assert!((fit.log_likelihood() - expected).abs() < 1e-12 * expected.abs());
+}
+
+#[test]
+fn fitted_jitter_maximises_the_likelihood() {
+    let truth = AstrometricOrbit::from_campbell(420.0, 0.3, 50.0, 0.4, 0.9, 1.0, 2.0).unwrap();
+    let data = noisy_along_scan(Some(&truth), 200, 0.12, 11);
+    let search = AstrometricPeriodogram::new(data.clone()).unwrap();
+    for trial in [None, Some((420.0, 0.3, 50.0))] {
+        let fit_at = |s: f64| {
+            let fixed = AstrometricPeriodogram::new(data.clone().with_jitter(s).unwrap()).unwrap();
+            match trial {
+                None => fixed.fit_background(),
+                Some((p, e, tp)) => fixed.fit(p, e, tp),
+            }
+            .unwrap()
+        };
+        let fit = match trial {
+            None => search.fit_background_with_jitter(JitterEstimate::MaximumLikelihood),
+            Some((p, e, tp)) => search.fit_with_jitter(p, e, tp, JitterEstimate::MaximumLikelihood),
+        }
+        .unwrap();
+        let s = fit.jitter();
+        // Without the orbit, the jitter takes up the orbit's motion too.
+        let range = if trial.is_some() {
+            0.08..0.16
+        } else {
+            0.16..0.4
+        };
+        assert!(range.contains(&s), "{s}");
+        // The fit is the fixed-jitter fit at s, and no s nearby does better.
+        let same = fit_at(s);
+        assert!(
+            (same.log_likelihood() - fit.log_likelihood()).abs()
+                < 1e-12 * fit.log_likelihood().abs()
+        );
+        assert_eq!(same.chi_squared(), fit.chi_squared());
+        for f in [0.99, 0.999, 1.001, 1.01] {
+            assert!(fit_at(s * f).log_likelihood() < fit.log_likelihood(), "{f}");
+        }
+        // Restricted maximum likelihood allows for the fitted parameters:
+        // a larger jitter.
+        let restricted = match trial {
+            None => search.fit_background_with_jitter(JitterEstimate::Restricted),
+            Some((p, e, tp)) => search.fit_with_jitter(p, e, tp, JitterEstimate::Restricted),
+        }
+        .unwrap();
+        assert!(restricted.jitter() > s);
+        assert!(restricted.log_likelihood() < fit.log_likelihood());
+        // A jitter already in the data does not change the estimate.
+        let again = AstrometricPeriodogram::new(data.clone().with_jitter(0.5).unwrap()).unwrap();
+        let again = match trial {
+            None => again.fit_background_with_jitter(JitterEstimate::MaximumLikelihood),
+            Some((p, e, tp)) => again.fit_with_jitter(p, e, tp, JitterEstimate::MaximumLikelihood),
+        }
+        .unwrap();
+        assert!((again.jitter() - s).abs() < 1e-13 * s);
+    }
+}
+
+#[test]
+fn fitted_jitter_is_recovered() {
+    // 4,000 measurements, errors 0.05 to 0.15, jitter 0.2: the standard
+    // error is about 1.4% of s.
+    let raw = Scan::new(None, 4000, 0.2, 17);
+    let data = raw.data(1.0);
+    let search = AstrometricPeriodogram::new(data.clone()).unwrap();
+    for estimate in [
+        JitterEstimate::MaximumLikelihood,
+        JitterEstimate::Restricted,
+    ] {
+        let fit = search.fit_background_with_jitter(estimate).unwrap();
+        let se = fit.jitter_standard_error().unwrap();
+        assert!(
+            (fit.jitter() - 0.2).abs() < 3.0 * se,
+            "{estimate:?} {}",
+            fit.jitter()
+        );
+        assert!(se > 0.002 && se < 0.004, "{se}");
+    }
+    // The maximum likelihood standard error is Fisher's, 1 / sqrt(4 v I) with
+    // I = sum 1 / (e^2 + v)^2 / 2.
+    let fit = search
+        .fit_background_with_jitter(JitterEstimate::MaximumLikelihood)
+        .unwrap();
+    let v = fit.jitter() * fit.jitter();
+    let information: f64 = raw
+        .error
+        .iter()
+        .map(|e| 0.5 / e.mul_add(*e, v).powi(2))
+        .sum();
+    let expected = 0.5 / (v * information).sqrt();
+    assert!((fit.jitter_standard_error().unwrap() - expected).abs() < 1e-12 * expected);
+}
+
+#[test]
+fn fitted_jitter_is_zero_where_the_errors_cover_the_noise() {
+    // The noise is the stated errors' alone: the slope at 0 is negative here.
+    let data = noisy_along_scan(None, 300, 0.0, 23);
+    let search = AstrometricPeriodogram::new(data).unwrap();
+    let fit = search
+        .fit_background_with_jitter(JitterEstimate::MaximumLikelihood)
+        .unwrap();
+    assert_eq!(fit.jitter(), 0.0);
+    assert_eq!(fit.jitter_standard_error(), None);
+    assert_eq!(fit, search.fit_background().unwrap());
+}
+
+#[test]
+fn fitted_jitter_scales_with_the_data() {
+    let raw = Scan::new(None, 150, 0.1, 29);
+    let data = raw.data(1.0);
+    let scaled = raw.data(1000.0);
+    for estimate in [
+        JitterEstimate::MaximumLikelihood,
+        JitterEstimate::Restricted,
+    ] {
+        let a = AstrometricPeriodogram::new(data.clone())
+            .unwrap()
+            .fit_background_with_jitter(estimate)
+            .unwrap();
+        let b = AstrometricPeriodogram::new(scaled.clone())
+            .unwrap()
+            .fit_background_with_jitter(estimate)
+            .unwrap();
+        assert!((b.jitter() - 1000.0 * a.jitter()).abs() < 1e-12 * b.jitter());
+        let (sa, sb) = (
+            a.jitter_standard_error().unwrap(),
+            b.jitter_standard_error().unwrap(),
+        );
+        assert!((sb - 1000.0 * sa).abs() < 1e-10 * sb);
+    }
+}
+
+#[test]
+fn fitted_jitter_needs_two_spare_measurements() {
+    // 5 background parameters (offsets, proper motion, parallax) and 4
+    // Thiele-Innes constants: 10 measurements are one short.
+    let data = noisy_along_scan(None, 10, 0.1, 31);
+    let search = AstrometricPeriodogram::new(data).unwrap();
+    assert_eq!(
+        search
+            .fit_with_jitter(300.0, 0.1, 20.0, JitterEstimate::Restricted)
+            .unwrap_err(),
+        OrbitError::TooFewPoints
+    );
+    assert!(
+        search
+            .fit_background_with_jitter(JitterEstimate::Restricted)
+            .is_ok()
+    );
+    assert_eq!(
+        search
+            .fit_with_jitter(-1.0, 0.1, 20.0, JitterEstimate::Restricted)
+            .unwrap_err(),
+        OrbitError::Period
+    );
 }

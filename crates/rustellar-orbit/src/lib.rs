@@ -23,6 +23,8 @@
 //!   Thiele-Innes constants and the linear background (offsets, proper
 //!   motion, acceleration, parallax) fitted exactly;
 //!   [`AstrometricPeriodogram::fit`] at one trial, with the covariance;
+//!   a jitter fixed ([`Astrometry::with_jitter`]) or estimated with the fit
+//!   ([`AstrometricPeriodogram::fit_with_jitter`], [`JitterEstimate`]);
 //!   [`AstrometricOrbit`] between Thiele-Innes and Campbell elements.
 //!
 //! Angles are in radians. Nothing here is tied to an instrument or a
@@ -59,7 +61,7 @@ mod tests;
 
 pub use astrometry::{
     AstrometricFit, AstrometricLikelihood, AstrometricOrbit, AstrometricParameter,
-    AstrometricPeriodogram, AstrometricPeriodogramResult, Astrometry, Motion,
+    AstrometricPeriodogram, AstrometricPeriodogramResult, Astrometry, JitterEstimate, Motion,
 };
 pub use error::OrbitError;
 pub use joker::{Joker, JokerPrior, JokerSample, JokerSamples, PriorSample};

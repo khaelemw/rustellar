@@ -15,6 +15,10 @@ use crate::kepler::Kepler;
 use crate::lanes;
 use crate::lm::{Householder, covariance, dot};
 
+mod jitter;
+
+pub use jitter::JitterEstimate;
+
 /// How the star moves apart from its orbit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Motion {
@@ -67,7 +71,8 @@ pub enum AstrometricParameter {
 }
 
 /// Astrometric measurements: two-dimensional positions, or one-dimensional
-/// measurements along a scan direction, with optional parallax factors.
+/// measurements along a scan direction, with optional parallax factors and
+/// an optional jitter.
 ///
 /// Units are the caller's: any angle unit for the positions (the same for
 /// both coordinates and every derived size), any time unit for the times
@@ -84,17 +89,23 @@ pub struct Astrometry {
     /// The log of the whitening's determinant: minus half the log of the
     /// covariance's.
     log_whitening: f64,
+    /// The standard deviation added in quadrature to every measurement's
+    /// error (to both coordinates' for positions).
+    jitter: f64,
     /// The measurements as given, for a background removed before
     /// whitening.
     raw: Raw,
 }
 
-/// Astrometric measurements as given.
+/// Astrometric measurements as given, with their errors before any jitter.
 #[derive(Debug, Clone, PartialEq)]
 enum Raw {
     Positions {
         ra: Vec<f64>,
         dec: Vec<f64>,
+        ra_error: Vec<f64>,
+        dec_error: Vec<f64>,
+        correlation: Option<Vec<f64>>,
     },
     AlongScan {
         abscissa: Vec<f64>,
@@ -196,33 +207,79 @@ impl Astrometry {
         if correlation.is_some_and(|c| c.iter().any(|r| r.is_nan() || r.abs() >= 1.0)) {
             return Err(OrbitError::Correlation);
         }
-        let mut rows = Vec::with_capacity(2 * n);
-        let mut y = Vec::with_capacity(2 * n);
-        let mut log_whitening = Vec::with_capacity(n);
-        for i in 0..n {
-            let rho = correlation.map_or(0.0, |c| c[i]);
-            // The inverse of the covariance's Cholesky factor, row by row.
-            let s = ((1.0 - rho) * (1.0 + rho)).sqrt();
-            let u1 = 1.0 / ra_error[i];
-            let u2 = -rho / (ra_error[i] * s);
-            let v2 = 1.0 / (dec_error[i] * s);
-            log_whitening.push((u1 * v2).ln());
-            rows.push((i, u1, 0.0));
-            y.push(u1 * ra[i]);
-            rows.push((i, u2, v2));
-            y.push(u2.mul_add(ra[i], v2 * dec[i]));
-        }
-        Ok(Self {
+        let mut data = Self {
             time,
-            rows,
-            y,
+            rows: Vec::with_capacity(2 * n),
+            y: Vec::with_capacity(2 * n),
             parallax: None,
-            log_whitening: compensated(log_whitening),
+            log_whitening: 0.0,
+            jitter: 0.0,
             raw: Raw::Positions {
                 ra: ra.to_vec(),
                 dec: dec.to_vec(),
+                ra_error: ra_error.to_vec(),
+                dec_error: dec_error.to_vec(),
+                correlation: correlation.map(<[f64]>::to_vec),
             },
-        })
+        };
+        data.whiten();
+        Ok(data)
+    }
+
+    /// The whitened rows, measurements and log-determinant from the
+    /// measurements as given and the jitter.
+    fn whiten(&mut self) {
+        let s = self.jitter;
+        self.rows.clear();
+        self.y.clear();
+        match &self.raw {
+            Raw::Positions {
+                ra,
+                dec,
+                ra_error,
+                dec_error,
+                correlation,
+            } => {
+                let mut log_whitening = Vec::with_capacity(ra.len());
+                for i in 0..ra.len() {
+                    let (sa, sd) = (ra_error[i].hypot(s), dec_error[i].hypot(s));
+                    // The covariance of the two keeps its value: the
+                    // correlation falls by the errors' growth.
+                    let rho = correlation.as_ref().map_or(0.0, |c| {
+                        if s == 0.0 {
+                            c[i]
+                        } else {
+                            c[i] * (ra_error[i] / sa) * (dec_error[i] / sd)
+                        }
+                    });
+                    // The inverse of the covariance's Cholesky factor, row
+                    // by row.
+                    let root = ((1.0 - rho) * (1.0 + rho)).sqrt();
+                    let u1 = 1.0 / sa;
+                    let u2 = -rho / (sa * root);
+                    let v2 = 1.0 / (sd * root);
+                    log_whitening.push((u1 * v2).ln());
+                    self.rows.push((i, u1, 0.0));
+                    self.y.push(u1 * ra[i]);
+                    self.rows.push((i, u2, v2));
+                    self.y.push(u2.mul_add(ra[i], v2 * dec[i]));
+                }
+                self.log_whitening = compensated(log_whitening);
+            }
+            Raw::AlongScan {
+                abscissa,
+                error,
+                direction,
+            } => {
+                for i in 0..abscissa.len() {
+                    let total = error[i].hypot(s);
+                    let (sin, cos) = direction[i];
+                    self.rows.push((i, sin / total, cos / total));
+                    self.y.push(abscissa[i] / total);
+                }
+                self.log_whitening = -compensated(error.iter().map(|e| e.hypot(s).ln()));
+            }
+        }
     }
 
     /// One-dimensional measurements along scan directions: each the
@@ -250,26 +307,48 @@ impl Astrometry {
         finite(abscissa)?;
         finite(scan_angle)?;
         positive(error)?;
-        let direction: Vec<(f64, f64)> = scan_angle.iter().map(|a| a.sin_cos()).collect();
-        let rows = (0..n)
-            .map(|i| {
-                let (s, c) = direction[i];
-                (i, s / error[i], c / error[i])
-            })
-            .collect();
-        let y = (0..n).map(|i| abscissa[i] / error[i]).collect();
-        Ok(Self {
+        let mut data = Self {
             time,
-            rows,
-            y,
+            rows: Vec::with_capacity(n),
+            y: Vec::with_capacity(n),
             parallax: None,
-            log_whitening: -compensated(error.iter().map(|e| e.ln())),
+            log_whitening: 0.0,
+            jitter: 0.0,
             raw: Raw::AlongScan {
                 abscissa: abscissa.to_vec(),
                 error: error.to_vec(),
-                direction,
+                direction: scan_angle.iter().map(|a| a.sin_cos()).collect(),
             },
-        })
+        };
+        data.whiten();
+        Ok(data)
+    }
+
+    /// A jitter `s`: a standard deviation added in quadrature to every
+    /// measurement's error, for errors that are too small or for noise the
+    /// model does not hold. For positions it is added to both coordinates'
+    /// errors and their covariance kept, so each epoch's covariance gains
+    /// `s^2` times the identity. It replaces any jitter set before (the
+    /// errors as given stay as they were); `0` takes the errors as given.
+    ///
+    /// To estimate it, see [`AstrometricPeriodogram::fit_with_jitter`].
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Jitter`] unless finite and not negative.
+    pub fn with_jitter(mut self, jitter: f64) -> Result<Self, OrbitError> {
+        if !(jitter.is_finite() && jitter >= 0.0) {
+            return Err(OrbitError::Jitter);
+        }
+        self.jitter = jitter;
+        self.whiten();
+        Ok(self)
+    }
+
+    /// The jitter: `0` unless set with [`Astrometry::with_jitter`].
+    #[must_use]
+    pub const fn jitter(&self) -> f64 {
+        self.jitter
     }
 
     /// Each epoch's parallax factors in right ascension and declination
@@ -1169,7 +1248,7 @@ impl AstrometricPeriodogram {
     /// subtraction done before whitening.
     fn residual(&self, beta: &[f64]) -> Vec<f64> {
         match &self.data.raw {
-            Raw::Positions { ra, dec } => self
+            Raw::Positions { ra, dec, .. } => self
                 .data
                 .rows
                 .iter()
@@ -1193,7 +1272,7 @@ impl AstrometricPeriodogram {
                     };
                     w.add_product(s, x);
                     w.add_product(c, y);
-                    w.value() / error[i]
+                    w.value() / error[i].hypot(self.data.jitter)
                 })
                 .collect(),
         }
@@ -1210,13 +1289,43 @@ impl AstrometricPeriodogram {
     }
 
     fn solve(&self, trial: Option<(Kepler, f64, f64)>) -> Result<AstrometricFit, OrbitError> {
+        let decomposed = self.decompose(trial.as_ref())?;
+        self.finish(trial, &decomposed, None)
+    }
+
+    /// The whitened design (the background's columns, then any orbit's
+    /// four) with its QR, and `Q^T y`.
+    fn decompose(&self, trial: Option<&(Kepler, f64, f64)>) -> Result<Decomposed, OrbitError> {
+        self.decompose_at(self.orbit_positions(trial).as_deref())
+    }
+
+    /// Each epoch's `(X, Y)` (`cos E - e`, `sqrt(1 - e^2) sin E`) at a trial.
+    fn orbit_positions(&self, trial: Option<&(Kepler, f64, f64)>) -> Option<Vec<(f64, f64)>> {
+        trial.map(|(kepler, period, tp)| {
+            self.data
+                .time
+                .iter()
+                .map(|&t| elliptic(kepler, *period, *tp, t))
+                .collect()
+        })
+    }
+
+    /// As [`Self::decompose`] from each epoch's `(X, Y)`.
+    fn decompose_at(&self, orbit: Option<&[(f64, f64)]>) -> Result<Decomposed, OrbitError> {
         let m = self.data.len();
         let p = self.background_columns();
-        let n = p + if trial.is_some() { 4 } else { 0 };
+        let n = p + if orbit.is_some() { 4 } else { 0 };
         let mut design = self.background();
-        if let Some((kepler, period, tp)) = &trial {
+        if let Some(xy) = orbit {
             design.resize(m * n, 0.0);
-            self.orbit_columns(kepler, *period, *tp, &mut design[m * p..]);
+            let out = &mut design[m * p..];
+            for (r, &(i, u, v)) in self.data.rows.iter().enumerate() {
+                let (x, y) = xy[i];
+                out[r] = v * x;
+                out[m + r] = u * x;
+                out[2 * m + r] = v * y;
+                out[3 * m + r] = u * y;
+            }
         }
         let norms: Vec<f64> = (0..n)
             .map(|j| dot(&design[j * m..(j + 1) * m], &design[j * m..(j + 1) * m]).sqrt())
@@ -1227,8 +1336,22 @@ impl AstrometricPeriodogram {
         }
         let mut z = self.data.y.clone();
         qr.apply_transpose(&mut z);
-        let x = qr.solve(&z).ok_or(OrbitError::Degenerate)?;
-        let cov = covariance(&design, m, n).ok_or(OrbitError::Degenerate)?;
+        Ok(Decomposed { design, qr, z, n })
+    }
+
+    /// The fit from its decomposition; `jitter_error` for a fitted jitter.
+    fn finish(
+        &self,
+        trial: Option<(Kepler, f64, f64)>,
+        decomposed: &Decomposed,
+        jitter_error: Option<f64>,
+    ) -> Result<AstrometricFit, OrbitError> {
+        let m = self.data.len();
+        let p = self.background_columns();
+        let Decomposed { design, qr, z, n } = decomposed;
+        let n = *n;
+        let x = qr.solve(z).ok_or(OrbitError::Degenerate)?;
+        let cov = covariance(design, m, n).ok_or(OrbitError::Degenerate)?;
         let mut parameters = vec![
             AstrometricParameter::RaOffset,
             AstrometricParameter::DecOffset,
@@ -1265,16 +1388,35 @@ impl AstrometricPeriodogram {
             }
             None => None,
         };
+        let chi_squared = dot(&z[n..], &z[n..]);
+        #[allow(clippy::cast_precision_loss)]
+        let log_likelihood = compensated([
+            -0.5 * chi_squared,
+            self.data.log_whitening,
+            -0.5 * m as f64 * TAU.ln(),
+        ]);
         Ok(AstrometricFit {
             parameters,
             values: x,
             covariance: cov,
-            chi_squared: dot(&z[n..], &z[n..]),
+            chi_squared,
+            log_likelihood,
+            jitter: self.data.jitter,
+            jitter_error,
             points: m,
             reference: self.reference,
             orbit,
         })
     }
+}
+
+/// A whitened design, its QR and `Q^T y`.
+struct Decomposed {
+    /// Column-major, `m` by `n`.
+    design: Vec<f64>,
+    qr: Householder,
+    z: Vec<f64>,
+    n: usize,
 }
 
 /// An astrometric periodogram: at each trial period, the best fall in
@@ -1352,6 +1494,10 @@ pub struct AstrometricFit {
     /// Row-major.
     covariance: Vec<f64>,
     chi_squared: f64,
+    log_likelihood: f64,
+    jitter: f64,
+    /// The fitted jitter's standard error, if fitted and above 0.
+    jitter_error: Option<f64>,
     points: usize,
     reference: f64,
     orbit: Option<AstrometricOrbit>,
@@ -1426,6 +1572,35 @@ impl AstrometricFit {
     #[must_use]
     pub const fn points(&self) -> usize {
         self.points
+    }
+
+    /// The Gaussian log-likelihood at the fit, with any jitter in the
+    /// errors: `-chi^2 / 2 - sum ln|C_i| / 2 - n ln(2 pi) / 2` over the
+    /// epochs' covariances `C_i` and the `n` measurements. With a jitter
+    /// fitted by [`JitterEstimate::MaximumLikelihood`] this is the
+    /// likelihood's maximum, as the Bayesian information criterion
+    /// `k ln n - 2 ln L` uses (`k` the [`AstrometricFit::parameters`], the
+    /// orbit's period, eccentricity and time of periastron if searched,
+    /// and the jitter if fitted).
+    #[must_use]
+    pub const fn log_likelihood(&self) -> f64 {
+        self.log_likelihood
+    }
+
+    /// The jitter in the errors: fitted by
+    /// [`AstrometricPeriodogram::fit_with_jitter`], else the data's
+    /// ([`Astrometry::with_jitter`], `0` by default).
+    #[must_use]
+    pub const fn jitter(&self) -> f64 {
+        self.jitter
+    }
+
+    /// The fitted jitter's standard error, from its Fisher information
+    /// (see [`JitterEstimate`]); `None` unless fitted and above 0, where it
+    /// is not defined in `s`.
+    #[must_use]
+    pub const fn jitter_standard_error(&self) -> Option<f64> {
+        self.jitter_error
     }
 
     /// The covariance of the Campbell elements `(a, i, w, W)` (row-major,

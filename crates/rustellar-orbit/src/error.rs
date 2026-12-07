@@ -41,6 +41,8 @@ pub enum OrbitError {
     Correlation,
     /// The data cannot constrain every parameter of the model.
     Degenerate,
+    /// A jitter is not finite and at least 0.
+    Jitter,
 }
 
 impl fmt::Display for OrbitError {
@@ -56,6 +58,7 @@ impl fmt::Display for OrbitError {
             Self::Prior => write!(f, "the prior's bounds or scales are not valid"),
             Self::Correlation => write!(f, "a correlation must be above -1 and below 1"),
             Self::Degenerate => write!(f, "the data cannot constrain every parameter"),
+            Self::Jitter => write!(f, "a jitter must be finite and at least 0"),
             Self::TooFewPoints => write!(f, "there must be more velocities than parameters fitted"),
         }
     }

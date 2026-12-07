@@ -7,7 +7,7 @@
 //! against scipy fitting exoplanet-core's model from the same guesses; and
 //! The Joker's marginal likelihoods against thejoker's; and astrometric
 //! periodograms against numpy's least squares, and the background fit
-//! against htof's.
+//! against htof's; and the astrometric jitter's fits against scipy's.
 
 use std::f64::consts::PI;
 use std::fmt::Write;
@@ -16,7 +16,8 @@ use std::num::NonZeroUsize;
 use std::time::Instant;
 
 use rustellar_orbit::{
-    AstrometricPeriodogram, Astrometry, Joker, JokerPrior, Kepler, Motion, Orbit, RvData, RvFit,
+    AstrometricPeriodogram, Astrometry, JitterEstimate, Joker, JokerPrior, Kepler, Motion, Orbit,
+    RvData, RvFit,
 };
 
 use super::{Reference, best, package, seconds};
@@ -378,6 +379,115 @@ pub fn astrometry_report(timings: &[Timing], references: &[Reference]) -> String
             per(seconds(references, "numpy", case)),
             micro(ours),
             micro(seconds(references, "htof", &background)),
+        )
+        .expect("a string");
+    }
+    out
+}
+
+const JITTER_CASES: &str =
+    include_str!("../../../rustellar-orbit/tests/reference/astrometry_jitter_cases.csv");
+const JITTER_EPOCHS: &str =
+    include_str!("../../../rustellar-orbit/tests/reference/astrometry_jitter_epochs.csv");
+
+/// scipy's jitter fits, as the script that ran them recorded them.
+#[must_use]
+pub fn jitter_reference() -> &'static str {
+    include_str!("../../data/speed_orbit_jitter.csv")
+}
+
+/// Each case of rustellar-orbit's jitter reference, fitted with the
+/// background alone and at the true orbit, by maximum likelihood and
+/// restricted maximum likelihood (`jitter <case> <background|orbit>
+/// <ml|reml>`, seconds per fit), one thread.
+#[must_use]
+pub fn run_jitter(repeats: usize) -> Vec<Timing> {
+    let rows = |csv: &'static str| {
+        csv.lines()
+            .skip(1)
+            .map(|l| l.split(',').collect::<Vec<_>>())
+    };
+    let num = |s: &str| -> f64 { s.parse().expect("a number") };
+    let mut out = Vec::new();
+    for c in rows(JITTER_CASES) {
+        let epochs: Vec<Vec<&str>> = rows(JITTER_EPOCHS).filter(|r| r[0] == c[0]).collect();
+        let col = |i: usize| epochs.iter().map(|r| num(r[i])).collect::<Vec<f64>>();
+        let data = if c[1] == "positions" {
+            Astrometry::positions(col(1), &col(2), &col(3), &col(4), &col(5), Some(&col(6)))
+        } else {
+            Astrometry::along_scan(col(1), &col(7), &col(8), &col(9))
+        }
+        .expect("valid")
+        .with_parallax_factors(col(10), col(11))
+        .expect("valid");
+        let motion = if c[2] == "accelerated" {
+            Motion::Accelerated
+        } else {
+            Motion::Linear
+        };
+        let search = AstrometricPeriodogram::new(data)
+            .expect("enough data")
+            .with_motion(motion)
+            .expect("enough data")
+            .with_reference_time(num(c[3]))
+            .expect("finite");
+        let (p, e, tp) = (num(c[4]), num(c[5]), num(c[6]));
+        for (estimate, label) in [
+            (JitterEstimate::MaximumLikelihood, "ml"),
+            (JitterEstimate::Restricted, "reml"),
+        ] {
+            let background = || search.fit_background_with_jitter(estimate).expect("fits");
+            out.push((
+                format!("jitter {} background {label}", c[0]),
+                best(repeats, 200, background),
+            ));
+            let orbit = || search.fit_with_jitter(p, e, tp, estimate).expect("fits");
+            out.push((
+                format!("jitter {} orbit {label}", c[0]),
+                best(repeats, 200, orbit),
+            ));
+        }
+    }
+    out
+}
+
+/// The README's jitter table: microseconds per fit, ours and scipy's (BFGS
+/// over every parameter; a bounded search in ln s with least squares
+/// inside), by maximum likelihood and restricted maximum likelihood.
+#[must_use]
+pub fn jitter_report(timings: &[Timing], references: &[Reference]) -> String {
+    let scipy = package(references, "scipy");
+    let mut out = format!(
+        "| Case | rustellar-orbit, ML | {scipy} BFGS, ML | {scipy} bounded, ML | rustellar-orbit, REML | {scipy} bounded, REML |\n\
+         |---|--:|--:|--:|--:|--:|\n"
+    );
+    let micro = |s: Option<f64>| s.map_or_else(|| "-".to_owned(), |s| format!("{:.0} µs", s * 1e6));
+    let ours = |case: &str| timings.iter().find(|(c, _)| c == case).map(|t| t.1);
+    let cases: Vec<&str> = timings
+        .iter()
+        .filter_map(|(c, _)| c.strip_prefix("jitter ")?.strip_suffix(" ml"))
+        .collect();
+    for case in cases {
+        writeln!(
+            out,
+            "| {case} | {} | {} | {} | {} | {} |",
+            micro(ours(&format!("jitter {case} ml"))),
+            micro(seconds(
+                references,
+                "scipy",
+                &format!("jitter bfgs {case} ml")
+            )),
+            micro(seconds(
+                references,
+                "scipy",
+                &format!("jitter bounded {case} ml")
+            )),
+            micro(ours(&format!("jitter {case} reml"))),
+            micro(seconds(
+                references,
+                "scipy",
+                &format!("jitter bounded {case} reml")
+            )),
         )
         .expect("a string");
     }

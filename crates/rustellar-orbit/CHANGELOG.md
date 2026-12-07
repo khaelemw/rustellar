@@ -16,6 +16,12 @@ All notable changes to this crate are recorded here. The format follows
   checked against its residual and solved again by `Kepler` if it falls
   short. Off by default; `fit`, `delta_chi_squared` and `likelihood` are
   unchanged.
+- Astrometric jitter: `Astrometry::with_jitter` (a standard deviation added
+  in quadrature to every error), and `AstrometricPeriodogram::fit_with_jitter`
+  and `fit_background_with_jitter` estimating it by maximum likelihood or
+  restricted maximum likelihood (`JitterEstimate`), with the linear
+  parameters profiled; `AstrometricFit::log_likelihood`, `jitter` and
+  `jitter_standard_error`; `OrbitError::Jitter`.
 
 ## 0.1.0 - 2026-12-06
 

@@ -1,0 +1,25 @@
+case,package,seconds
+jitter bounded scan background ml,scipy 1.18.1,0.002636859459311676
+jitter bfgs scan background ml,scipy 1.18.1,0.012839681249715795
+jitter bounded scan background reml,scipy 1.18.1,0.0028181267606297794
+jitter bounded scan orbit ml,scipy 1.18.1,0.0034481033897895553
+jitter bfgs scan orbit ml,scipy 1.18.1,0.008402100000239443
+jitter bounded scan orbit reml,scipy 1.18.1,0.0041552500000155606
+jitter bounded positions background ml,scipy 1.18.1,0.0016638764705823954
+jitter bfgs positions background ml,scipy 1.18.1,0.005915588235331918
+jitter bounded positions background reml,scipy 1.18.1,0.0018443871559703363
+jitter bounded positions orbit ml,scipy 1.18.1,0.002390215662693751
+jitter bfgs positions orbit ml,scipy 1.18.1,0.005568799999713924
+jitter bounded positions orbit reml,scipy 1.18.1,0.0026492894737059126
+jitter bounded zero background ml,scipy 1.18.1,0.0017169053098125037
+jitter bfgs zero background ml,scipy 1.18.1,0.009742299999786718
+jitter bounded zero background reml,scipy 1.18.1,0.0017840936363261956
+jitter bounded zero orbit ml,scipy 1.18.1,0.005105243589824591
+jitter bfgs zero orbit ml,scipy 1.18.1,0.01227864705844481
+jitter bounded zero orbit reml,scipy 1.18.1,0.00532047894720515
+jitter bounded few background ml,scipy 1.18.1,0.0010820456044422207
+jitter bfgs few background ml,scipy 1.18.1,0.008806043478493255
+jitter bounded few background reml,scipy 1.18.1,0.001551459523773427
+jitter bounded few orbit ml,scipy 1.18.1,0.0012797633987003815
+jitter bfgs few orbit ml,scipy 1.18.1,0.012990419999308262
+jitter bounded few orbit reml,scipy 1.18.1,0.0013095875000496897

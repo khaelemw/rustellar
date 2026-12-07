@@ -1,0 +1,5 @@
+case,kind,motion,reference,period,e,tp
+scan,along_scan,linear,2458833.1222166433,410.0,0.35,2458120.0
+positions,positions,linear,2458880.7347344263,260.0,0.2,2458040.0
+zero,along_scan,linear,2458918.7865142515,700.0,0.1,2458300.0
+few,along_scan,accelerated,2459068.8198141907,330.0,0.5,2458090.0
