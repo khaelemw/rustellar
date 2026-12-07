@@ -19,8 +19,13 @@ mod jitter;
 
 pub use jitter::JitterEstimate;
 
-/// How the star moves apart from its orbit.
+/// How the star moves apart from its orbit: a polynomial in time from the
+/// reference time, of degree 0 to 3.
+///
+/// New variants may be added in minor releases, so a `match` on this type
+/// needs a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Motion {
     /// A fixed position: the two offsets.
     Static,
@@ -30,6 +35,13 @@ pub enum Motion {
     /// The offsets, a proper motion and a constant acceleration (`x =
     /// x0 + mu tau + g tau^2 / 2`, `tau` the time from the reference time).
     Accelerated,
+    /// The offsets, a proper motion, an acceleration and a constant jerk,
+    /// the acceleration's rate (`x = x0 + mu tau + g tau^2 / 2 + j tau^3 /
+    /// 6`). Models shifted by constants (`(tau^2 - c^2) / 2`, `(tau^2 -
+    /// c^2) tau / 6`), chosen to decorrelate the terms, span the same
+    /// columns: the fit and `chi^2` are the same, with the offsets and
+    /// proper motion shifted.
+    Jerk,
 }
 
 impl Motion {
@@ -38,13 +50,18 @@ impl Motion {
             Self::Static => 2,
             Self::Linear => 4,
             Self::Accelerated => 6,
+            Self::Jerk => 8,
         }
     }
 }
 
 /// One linear parameter of an astrometric fit. `Ra` is along right
 /// ascension times the cosine of the declination, `Dec` along declination.
+///
+/// New variants may be added in minor releases, so a `match` on this type
+/// needs a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AstrometricParameter {
     /// The offset in right ascension at the reference time.
     RaOffset,
@@ -58,6 +75,10 @@ pub enum AstrometricParameter {
     RaAcceleration,
     /// The acceleration in declination.
     DecAcceleration,
+    /// The jerk (the acceleration's rate) in right ascension.
+    RaJerk,
+    /// The jerk in declination.
+    DecJerk,
     /// The parallax, in the units of the data per unit parallax factor.
     Parallax,
     /// The Thiele-Innes constant `A`.
@@ -854,9 +875,14 @@ impl AstrometricPeriodogram {
                 put(tau, 0.0);
                 put(0.0, tau);
             }
-            if self.motion == Motion::Accelerated {
+            if matches!(self.motion, Motion::Accelerated | Motion::Jerk) {
                 put(0.5 * tau * tau, 0.0);
                 put(0.0, 0.5 * tau * tau);
+            }
+            if self.motion == Motion::Jerk {
+                let cube = tau * tau * tau / 6.0;
+                put(cube, 0.0);
+                put(0.0, cube);
             }
             if let Some((pa, pd)) = &self.data.parallax {
                 put(pa[i], pd[i]);
@@ -1231,10 +1257,16 @@ impl AstrometricPeriodogram {
             y.add_product(-beta[k + 1], tau);
             k += 2;
         }
-        if self.motion == Motion::Accelerated {
+        if matches!(self.motion, Motion::Accelerated | Motion::Jerk) {
             let half = 0.5 * tau * tau;
             x.add_product(-beta[k], half);
             y.add_product(-beta[k + 1], half);
+            k += 2;
+        }
+        if self.motion == Motion::Jerk {
+            let cube = tau * tau * tau / 6.0;
+            x.add_product(-beta[k], cube);
+            y.add_product(-beta[k + 1], cube);
             k += 2;
         }
         if let Some((pa, pd)) = &self.data.parallax {
@@ -1362,11 +1394,14 @@ impl AstrometricPeriodogram {
                 AstrometricParameter::DecProperMotion,
             ]);
         }
-        if self.motion == Motion::Accelerated {
+        if matches!(self.motion, Motion::Accelerated | Motion::Jerk) {
             parameters.extend([
                 AstrometricParameter::RaAcceleration,
                 AstrometricParameter::DecAcceleration,
             ]);
+        }
+        if self.motion == Motion::Jerk {
+            parameters.extend([AstrometricParameter::RaJerk, AstrometricParameter::DecJerk]);
         }
         if self.data.parallax.is_some() {
             parameters.push(AstrometricParameter::Parallax);
@@ -1649,7 +1684,7 @@ impl AstrometricFit {
 }
 
 /// The log-likelihood of an astrometric orbit given astrometric data, with
-/// the linear background (offsets, proper motion, acceleration, parallax)
+/// the linear background (offsets, proper motion, acceleration, jerk, parallax)
 /// marginalised under flat priors of unit density in the data's units:
 ///
 /// `ln L = -chi^2 / 2 - (n - p) ln(2 pi) / 2 + ln|W| - ln|R|`

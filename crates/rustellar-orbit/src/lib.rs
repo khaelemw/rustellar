@@ -21,7 +21,7 @@
 //!   along-scan measurements ([`Astrometry`]): at each trial period,
 //!   eccentricity and time of periastron, the fall in `chi^2` with the
 //!   Thiele-Innes constants and the linear background (offsets, proper
-//!   motion, acceleration, parallax) fitted exactly;
+//!   motion, acceleration, jerk, parallax) fitted exactly;
 //!   [`AstrometricPeriodogram::fit`] at one trial, with the covariance;
 //!   a jitter fixed ([`Astrometry::with_jitter`]) or estimated with the fit
 //!   ([`AstrometricPeriodogram::fit_with_jitter`], [`JitterEstimate`]);

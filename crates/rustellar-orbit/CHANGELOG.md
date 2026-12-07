@@ -22,6 +22,13 @@ All notable changes to this crate are recorded here. The format follows
   restricted maximum likelihood (`JitterEstimate`), with the linear
   parameters profiled; `AstrometricFit::log_likelihood`, `jitter` and
   `jitter_standard_error`; `OrbitError::Jitter`.
+- `Motion::Jerk`: a cubic term in the motion, with
+  `AstrometricParameter::RaJerk` and `DecJerk`.
+
+### Changed
+
+- `Motion` and `AstrometricParameter` are `#[non_exhaustive]`, and have new
+  variants: a breaking change for an exhaustive `match` on them.
 
 ## 0.1.0 - 2026-12-06
 

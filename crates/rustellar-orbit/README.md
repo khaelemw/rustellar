@@ -88,7 +88,10 @@ and faster than the common solvers.
 - `AstrometricPeriodogram`: astrometric orbits from two-dimensional
   positions (with correlated errors) or one-dimensional measurements along
   scan directions (`Astrometry`), over a linear background: offsets, a
-  proper motion, optionally an acceleration (`Motion`), and the parallax
+  proper motion, optionally an acceleration and a jerk (`Motion`: a
+  polynomial of degree up to 3 in time, as the 7- and 9-parameter
+  accelerating solutions use; constant-shifted forms of those terms span
+  the same columns), and the parallax
   from parallax factors the caller supplies. At a trial period,
   eccentricity and time of periastron the orbit is linear in its four
   Thiele-Innes constants (as in Wright & Howard 2009), so the best orbit
@@ -287,6 +290,11 @@ orbit against the exact `chi^2_0` less the exact fall, worst relative
 error: positions 2.1e-15, along scan 5.1e-14, faint 1.7e-15. Its
 log-likelihood against the exact value in `rustellar-joint`'s tests: 7.1e-14
 in `ln L`, numpy's 2.1e-13.
+
+With a jerk in the motion (`tests/astrometry.rs`): 150 along-scan
+measurements with an orbit and 60 positions, against the exact fit
+(mpmath, 50 digits), worst parameter's error in its standard deviations:
+rustellar-orbit **2.3e-13**, numpy 2.4.3's `lstsq` 2.7e-7.
 
 The offset on eight orbits (`e` from 0 to 0.999, 40 times each), worst
 error over the semi-major axis: rustellar-orbit 5.6e-16, orvara 1.2.1's

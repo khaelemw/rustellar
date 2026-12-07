@@ -1,0 +1,3 @@
+case,kind,motion,reference,period,e,tp
+scan,along_scan,jerk,2459103.470658239,500.0,0.3,2458140.0
+positions,positions,jerk,2459204.563345659,,,
