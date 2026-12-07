@@ -45,8 +45,10 @@
 
 mod astrometry;
 mod error;
+mod grouped;
 mod joker;
 mod kepler;
+mod lanes;
 mod lm;
 mod orbit;
 mod rng;

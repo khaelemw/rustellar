@@ -4,6 +4,19 @@ All notable changes to this crate are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `AstrometricPeriodogram::with_groups`: a faster `run` for measurements
+  that come in groups close in time. The orbit is evaluated once per group
+  to first order in each measurement's offset, the fall comes from
+  per-group normal equations (exact QR where they lose digits), and
+  Kepler's equation is solved in vectorisable blocks of four lanes, each
+  checked against its residual and solved again by `Kepler` if it falls
+  short. Off by default; `fit`, `delta_chi_squared` and `likelihood` are
+  unchanged.
+
 ## 0.1.0 - 2026-12-06
 
 Initial release: Kepler's equation, radial-velocity orbits and fits, The Joker, and astrometric orbits.

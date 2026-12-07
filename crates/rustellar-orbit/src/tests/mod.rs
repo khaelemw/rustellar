@@ -2,6 +2,7 @@
 mod astrometry;
 mod joker;
 mod kepler;
+mod lanes;
 mod lm;
 mod orbit;
 mod rng;

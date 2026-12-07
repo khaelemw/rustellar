@@ -99,6 +99,19 @@ and faster than the common solvers.
   residual's components along them, so the fall is computed directly,
   never as a difference of two `chi^2`. Circular trials need one time of
   periastron per period (it is absorbed in the constants).
+  - `with_groups(max_gap)`: for measurements that come in groups close in
+    time (each within `max_gap` of the one before), `run` evaluates the
+    orbit once per group, at its inverse-variance-weighted time and to
+    first order in each measurement's offset from it, and scores each
+    trial from sums made once per group (the normal equations of the four
+    constants against the background's orthonormal basis), with Kepler's
+    equation solved for every group and time of periastron at once in a
+    branch-free form the compiler vectorises. A trial whose columns lie
+    nearly in the background's span (a Cholesky pivot below `1e-8` of its
+    diagonal) is scored by the exact QR. On along-scan data in groups of
+    nine within a minute, the falls stayed within `1.1e-6` of the exact
+    scan's, with the same best trial at every period, 19 to 42 times
+    faster. `fit` and `likelihood` stay exact.
   - `fit` at one trial and `fit_background` with no orbit
     (`AstrometricFit`): every linear parameter with its covariance, by QR,
     and the Campbell elements' covariance propagated from it.

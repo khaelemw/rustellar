@@ -10,7 +10,9 @@ use std::num::NonZeroUsize;
 use std::thread;
 
 use crate::error::OrbitError;
+use crate::grouped::Grouped;
 use crate::kepler::Kepler;
+use crate::lanes;
 use crate::lm::{Householder, covariance, dot};
 
 /// How the star moves apart from its orbit.
@@ -555,6 +557,8 @@ pub struct AstrometricPeriodogram {
     motion: Motion,
     reference: f64,
     grid: Grid,
+    /// Epochs within this time of the one before form a group in `run`.
+    max_gap: Option<f64>,
 }
 
 /// The background's QR and what follows from it, shared by every trial.
@@ -566,6 +570,28 @@ struct Setup {
     /// The residual of the background fit in `Q`'s coordinates, rows `p..`.
     residual: Vec<f64>,
     chi_squared: f64,
+}
+
+/// Scratch for the grouped scan: mean anomalies and `cos E`, `sin E` for
+/// every phase and group, and the exact trial's columns and residual.
+struct GroupScratch {
+    mean: Vec<f64>,
+    cos: Vec<f64>,
+    sin: Vec<f64>,
+    columns: Vec<f64>,
+    r: Vec<f64>,
+}
+
+impl GroupScratch {
+    fn new(m: usize) -> Self {
+        Self {
+            mean: Vec::new(),
+            cos: Vec::new(),
+            sin: Vec::new(),
+            columns: vec![0.0; 4 * m],
+            r: Vec::with_capacity(m),
+        }
+    }
 }
 
 /// The pivots below this fraction of a column's own norm count as zero:
@@ -595,6 +621,7 @@ impl AstrometricPeriodogram {
                 eccentricities: vec![0.0],
                 phases: 1,
             },
+            max_gap: None,
         };
         search.check()?;
         Ok(search)
@@ -657,6 +684,31 @@ impl AstrometricPeriodogram {
             eccentricities,
             phases,
         };
+        Ok(self)
+    }
+
+    /// Epochs that come in groups close in time (each within `max_gap` of
+    /// the one before, in time order): [`AstrometricPeriodogram::run`]
+    /// evaluates the orbit once per group, at the group's time weighted by
+    /// its measurements' inverse variances, to first order in each epoch's
+    /// offset from it, and computes the fall from sums made once per group.
+    /// Much faster where groups hold several epochs; the falls differ from
+    /// the exact ones in the second order of the orbit's motion within a
+    /// group (`(2 pi dt / P)^2` times the eccentric anomaly's curvature).
+    /// A trial whose orbit columns lie nearly in the background's span is
+    /// scored exactly. [`AstrometricPeriodogram::fit`],
+    /// [`AstrometricPeriodogram::delta_chi_squared`] and the likelihood stay
+    /// exact. `max_gap = 0` groups only epochs at the same time.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::NotFinite`] unless `max_gap` is finite and not
+    /// negative.
+    pub fn with_groups(mut self, max_gap: f64) -> Result<Self, OrbitError> {
+        if !(max_gap.is_finite() && max_gap >= 0.0) {
+            return Err(OrbitError::NotFinite);
+        }
+        self.max_gap = Some(max_gap);
         Ok(self)
     }
 
@@ -852,6 +904,64 @@ impl AstrometricPeriodogram {
         best
     }
 
+    /// As [`Self::best_at`] from per-group sums, with Kepler's equation
+    /// solved for every phase and group at once per eccentricity.
+    fn best_at_grouped(
+        &self,
+        setup: &Setup,
+        grouped: &Grouped,
+        period: f64,
+        keplers: &[Kepler],
+        scratch: &mut GroupScratch,
+    ) -> (f64, f64, f64) {
+        let groups = grouped.len();
+        let mut best = (f64::NEG_INFINITY, 0.0, self.reference);
+        for kepler in keplers {
+            let e = kepler.eccentricity();
+            let phases = if e == 0.0 { 1 } else { self.grid.phases };
+            scratch.mean.clear();
+            for j in 0..phases {
+                #[allow(clippy::cast_precision_loss)]
+                let tp = (period * (j as f64 / phases as f64)) + self.reference;
+                scratch.mean.extend(grouped.time.iter().map(|&t| {
+                    let d = t - tp;
+                    let rest = (-(d / period).round()).mul_add(period, d);
+                    TAU * (rest / period)
+                }));
+            }
+            let n = scratch.mean.len();
+            scratch.cos.resize(n, 0.0);
+            scratch.sin.resize(n, 0.0);
+            lanes::cos_sin(kepler, &scratch.mean, &mut scratch.cos, &mut scratch.sin);
+            for j in 0..phases {
+                #[allow(clippy::cast_precision_loss)]
+                let tp = (period * (j as f64 / phases as f64)) + self.reference;
+                let (from, to) = (j * groups, (j + 1) * groups);
+                let fall = grouped
+                    .fall(
+                        kepler,
+                        period,
+                        &scratch.cos[from..to],
+                        &scratch.sin[from..to],
+                    )
+                    .unwrap_or_else(|| {
+                        self.trial(
+                            setup,
+                            kepler,
+                            period,
+                            tp,
+                            &mut scratch.columns,
+                            &mut scratch.r,
+                        )
+                    });
+                if fall > best.0 {
+                    best = (fall, e, tp);
+                }
+            }
+        }
+        best
+    }
+
     /// The `chi^2` of the background alone.
     ///
     /// # Errors
@@ -926,21 +1036,36 @@ impl AstrometricPeriodogram {
             .map(|&e| Kepler::new(e))
             .collect::<Result<_, _>>()?;
         let mut best = vec![(0.0, 0.0, 0.0); periods.len()];
+        let grouped = self.max_gap.map(|gap| {
+            Grouped::new(
+                &self.data.time,
+                &self.data.rows,
+                &setup.background,
+                setup.p,
+                &self.data.y,
+                gap,
+            )
+        });
         let threads = threads.get().min(periods.len().div_ceil(CHUNK)).max(1);
-        if threads == 1 {
-            for (slot, &p) in best.iter_mut().zip(periods) {
-                *slot = self.best_at(&setup, p, &keplers);
+        let m = self.data.len();
+        let (setup, keplers, grouped) = (&setup, &keplers, grouped.as_ref());
+        let score = move |slots: &mut [(f64, f64, f64)], chunk: &[f64]| {
+            let mut scratch = GroupScratch::new(m);
+            for (slot, &p) in slots.iter_mut().zip(chunk) {
+                *slot = match grouped {
+                    Some(g) => self.best_at_grouped(setup, g, p, keplers, &mut scratch),
+                    None => self.best_at(setup, p, keplers),
+                };
             }
+        };
+        if threads == 1 {
+            score(&mut best, periods);
         } else {
             let per = periods.len().div_ceil(threads);
-            let (setup, keplers) = (&setup, &keplers);
+            let score = &score;
             thread::scope(|scope| {
                 for (slots, chunk) in best.chunks_mut(per).zip(periods.chunks(per)) {
-                    scope.spawn(move || {
-                        for (slot, &p) in slots.iter_mut().zip(chunk) {
-                            *slot = self.best_at(setup, p, keplers);
-                        }
-                    });
+                    scope.spawn(move || score(slots, chunk));
                 }
             });
         }
