@@ -92,7 +92,9 @@ and faster than the common solvers.
   polynomial of degree up to 3 in time, as the 7- and 9-parameter
   accelerating solutions use; constant-shifted forms of those terms span
   the same columns), and the parallax
-  from parallax factors the caller supplies. At a trial period,
+  from parallax factors the caller supplies (in right ascension and
+  declination, or one along each scan as along-scan catalogues publish
+  them). At a trial period,
   eccentricity and time of periastron the orbit is linear in its four
   Thiele-Innes constants (as in Wright & Howard 2009), so the best orbit
   and background there are a least-squares solve; `run` scores a grid of
@@ -333,6 +335,16 @@ With a jerk in the motion (`tests/astrometry.rs`): 150 along-scan
 measurements with an orbit and 60 positions, against the exact fit
 (mpmath, 50 digits), worst parameter's error in its standard deviations:
 rustellar-orbit **2.3e-13**, numpy 2.4.3's `lstsq` 2.7e-7.
+
+With parallax factors along the scan (`tests/astrometry.rs`): 200
+along-scan measurements with an orbit, with no jitter and with one fixed
+at 0.07, the background alone and with the orbit, against the exact fit
+(mpmath, 50 digits), worst parameter's error in its standard deviations:
+rustellar-orbit **2.4e-13**, numpy 2.4.3's `lstsq` 9.9e-12. The same
+factors projected on the sky (`ra = f sin(psi)`, `dec = f cos(psi)`)
+give 2.4e-13 too, and agree with them to 1e-11 standard deviations on
+random scan angles, the jitter fixed or fitted; the factors along the
+scan save the projection and enter each measurement exactly.
 
 The offset on eight orbits (`e` from 0 to 0.999, 40 times each), worst
 error over the semi-major axis: rustellar-orbit 5.6e-16, orvara 1.2.1's

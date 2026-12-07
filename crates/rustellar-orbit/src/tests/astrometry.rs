@@ -519,6 +519,43 @@ impl Scan {
     }
 }
 
+impl Scan {
+    /// Each measurement's parallax factor along its scan,
+    /// `pa sin(psi) + pd cos(psi)`.
+    fn factors(&self) -> Vec<f64> {
+        (0..self.time.len())
+            .map(|i| {
+                let (s, c) = self.angle[i].sin_cos();
+                self.pa[i].mul_add(s, self.pd[i] * c)
+            })
+            .collect()
+    }
+
+    /// The data with the factors along the scan in place of the pair.
+    fn along(&self) -> Astrometry {
+        Astrometry::along_scan(self.time.clone(), &self.abscissa, &self.error, &self.angle)
+            .unwrap()
+            .with_along_scan_parallax_factors(self.factors())
+            .unwrap()
+    }
+
+    /// The along-scan factors of [`Scan::along`] projected back on the sky:
+    /// `ra = f sin(psi)`, `dec = f cos(psi)`.
+    fn projected(&self) -> Astrometry {
+        let (mut ra, mut dec) = (vec![], vec![]);
+        for i in 0..self.time.len() {
+            let (s, c) = self.angle[i].sin_cos();
+            let f = self.pa[i].mul_add(s, self.pd[i] * c);
+            ra.push(f * s);
+            dec.push(f * c);
+        }
+        Astrometry::along_scan(self.time.clone(), &self.abscissa, &self.error, &self.angle)
+            .unwrap()
+            .with_parallax_factors(ra, dec)
+            .unwrap()
+    }
+}
+
 fn noisy_along_scan(
     orbit: Option<&AstrometricOrbit>,
     n: usize,
@@ -817,4 +854,128 @@ fn jerk_spans_shifted_cubics() {
         (value(AstrometricParameter::DecProperMotion) - (0.001 - j[1] * d * d / 6.0)).abs() < 1e-13
     );
     assert_eq!(fit.parameters().len(), 8);
+}
+
+#[test]
+fn along_scan_parallax_is_its_projection_on_the_sky() {
+    // On random scan angles, the factors along the scan and the same
+    // projected on the sky fit the same to rounding: the background alone
+    // and with an orbit, the jitter fixed and fitted.
+    let truth = AstrometricOrbit::from_campbell(310.0, 0.4, 77.0, 0.5, 1.0, 2.0, 0.6).unwrap();
+    for seed in 1..=6 {
+        let scan = Scan::new(Some(&truth), 90, 0.08, seed);
+        let search = |data: Astrometry| {
+            AstrometricPeriodogram::new(data)
+                .unwrap()
+                .with_reference_time(700.0)
+                .unwrap()
+        };
+        let (along, sky) = (search(scan.along()), search(scan.projected()));
+        let fits = |s: &AstrometricPeriodogram| {
+            [
+                s.fit_background().unwrap(),
+                s.fit(310.0, 0.4, 77.0).unwrap(),
+                s.fit_background_with_jitter(JitterEstimate::MaximumLikelihood)
+                    .unwrap(),
+                s.fit_with_jitter(310.0, 0.4, 77.0, JitterEstimate::Restricted)
+                    .unwrap(),
+            ]
+        };
+        for (a, b) in fits(&along).iter().zip(&fits(&sky)) {
+            assert_eq!(a.parameters(), b.parameters());
+            assert!(a.parameters().contains(&AstrometricParameter::Parallax));
+            for &p in a.parameters() {
+                let sd = a.standard_error(p).unwrap();
+                let gap = (a.value(p).unwrap() - b.value(p).unwrap()).abs() / sd;
+                assert!(gap < 1e-11, "seed {seed} {p:?}: {gap:e}");
+                assert!((sd - b.standard_error(p).unwrap()).abs() < 1e-11 * sd);
+            }
+            let close = |x: f64, y: f64| (x - y).abs() <= 1e-11 * x.abs().max(1.0);
+            assert!(close(a.chi_squared(), b.chi_squared()), "seed {seed}");
+            assert!(close(a.log_likelihood(), b.log_likelihood()), "seed {seed}");
+            assert!(close(a.jitter(), b.jitter()), "seed {seed}");
+        }
+        let fall = |s: &AstrometricPeriodogram| s.delta_chi_squared(310.0, 0.4, 77.0).unwrap();
+        assert!((fall(&along) - fall(&sky)).abs() < 1e-10 * fall(&along));
+    }
+}
+
+#[test]
+fn along_scan_parallax_is_recovered() {
+    // Noise-free data with a parallax of 3 along the scan only.
+    let scan = Scan::new(None, 60, 0.0, 9);
+    let factors = scan.factors();
+    let abscissa: Vec<f64> = (0..scan.time.len())
+        .map(|i| {
+            let (s, c) = scan.angle[i].sin_cos();
+            let tau = scan.time[i] - 700.0;
+            0.004f64
+                .mul_add(tau, 1.5)
+                .mul_add(s, (-0.002f64).mul_add(tau, -0.5) * c)
+                + 3.0 * factors[i]
+        })
+        .collect();
+    let data = Astrometry::along_scan(scan.time.clone(), &abscissa, &scan.error, &scan.angle)
+        .unwrap()
+        .with_along_scan_parallax_factors(factors)
+        .unwrap();
+    let fit = AstrometricPeriodogram::new(data)
+        .unwrap()
+        .with_reference_time(700.0)
+        .unwrap()
+        .fit_background()
+        .unwrap();
+    let parallax = fit.value(AstrometricParameter::Parallax).unwrap();
+    assert!((parallax - 3.0).abs() < 1e-12, "{parallax}");
+    assert!(fit.chi_squared() < 1e-20, "{}", fit.chi_squared());
+}
+
+#[test]
+fn along_scan_parallax_replaces_the_factors_before() {
+    let scan = Scan::new(None, 30, 0.0, 4);
+    let along = scan.along();
+    let factors = scan.factors();
+    // Along the scan after the pair, and the pair after along the scan.
+    assert_eq!(
+        scan.data(1.0)
+            .with_along_scan_parallax_factors(factors.clone())
+            .unwrap(),
+        along
+    );
+    assert_eq!(
+        along
+            .with_parallax_factors(scan.pa.clone(), scan.pd.clone())
+            .unwrap(),
+        scan.data(1.0)
+    );
+}
+
+#[test]
+fn along_scan_parallax_rejects_bad_factors() {
+    let truth = AstrometricOrbit::from_campbell(310.0, 0.4, 77.0, 0.5, 1.0, 2.0, 0.6).unwrap();
+    let data = positions(&truth, 40, 0.05);
+    assert_eq!(
+        data.with_along_scan_parallax_factors(vec![0.5; 40])
+            .unwrap_err(),
+        OrbitError::AlongScanOnly
+    );
+    let scan = Scan::new(None, 30, 0.0, 5).data(1.0);
+    for n in [0, 29, 31] {
+        assert_eq!(
+            scan.clone()
+                .with_along_scan_parallax_factors(vec![0.5; n])
+                .unwrap_err(),
+            OrbitError::Lengths
+        );
+    }
+    for bad in [f64::NAN, f64::INFINITY] {
+        let mut factors = vec![0.5; 30];
+        factors[7] = bad;
+        assert_eq!(
+            scan.clone()
+                .with_along_scan_parallax_factors(factors)
+                .unwrap_err(),
+            OrbitError::NotFinite
+        );
+    }
 }

@@ -43,6 +43,8 @@ pub enum OrbitError {
     Degenerate,
     /// A jitter is not finite and at least 0.
     Jitter,
+    /// An option for measurements along a scan given other measurements.
+    AlongScanOnly,
 }
 
 impl fmt::Display for OrbitError {
@@ -59,6 +61,7 @@ impl fmt::Display for OrbitError {
             Self::Correlation => write!(f, "a correlation must be above -1 and below 1"),
             Self::Degenerate => write!(f, "the data cannot constrain every parameter"),
             Self::Jitter => write!(f, "a jitter must be finite and at least 0"),
+            Self::AlongScanOnly => write!(f, "that needs measurements along a scan"),
             Self::TooFewPoints => write!(f, "there must be more velocities than parameters fitted"),
         }
     }

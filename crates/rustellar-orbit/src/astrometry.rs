@@ -108,7 +108,7 @@ pub struct Astrometry {
     rows: Vec<(usize, f64, f64)>,
     /// The whitened measurement of each row.
     y: Vec<f64>,
-    parallax: Option<(Vec<f64>, Vec<f64>)>,
+    parallax: Option<Parallax>,
     /// The log of the whitening's determinant: minus half the log of the
     /// covariance's.
     log_whitening: f64,
@@ -118,6 +118,15 @@ pub struct Astrometry {
     /// The measurements as given, for a background removed before
     /// whitening.
     raw: Raw,
+}
+
+/// Parallax factors: the displacement per unit parallax at each epoch.
+#[derive(Debug, Clone, PartialEq)]
+enum Parallax {
+    /// In right ascension and declination.
+    Sky(Vec<f64>, Vec<f64>),
+    /// Along each measurement's scan direction.
+    AlongScan(Vec<f64>),
 }
 
 /// Astrometric measurements as given, with their errors before any jitter.
@@ -393,7 +402,35 @@ impl Astrometry {
         }
         finite(&ra)?;
         finite(&dec)?;
-        self.parallax = Some((ra, dec));
+        self.parallax = Some(Parallax::Sky(ra, dec));
+        Ok(self)
+    }
+
+    /// Each measurement's parallax factor along its scan direction (the
+    /// displacement per unit parallax along the scan), as along-scan
+    /// catalogues publish them, which adds the parallax to the linear
+    /// background. It enters each measurement as given, the same as factors
+    /// `ra = f sin(psi)`, `dec = f cos(psi)` for
+    /// [`Astrometry::with_parallax_factors`] but without their rounding. It
+    /// replaces any parallax factors set before.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::AlongScanOnly`] for two-dimensional positions,
+    /// [`OrbitError::Lengths`] unless one per measurement,
+    /// [`OrbitError::NotFinite`] for one that is not finite.
+    pub fn with_along_scan_parallax_factors(
+        mut self,
+        factors: Vec<f64>,
+    ) -> Result<Self, OrbitError> {
+        if !matches!(self.raw, Raw::AlongScan { .. }) {
+            return Err(OrbitError::AlongScanOnly);
+        }
+        if factors.len() != self.time.len() {
+            return Err(OrbitError::Lengths);
+        }
+        finite(&factors)?;
+        self.parallax = Some(Parallax::AlongScan(factors));
         Ok(self)
     }
 
@@ -886,8 +923,12 @@ impl AstrometricPeriodogram {
                 put(cube, 0.0);
                 put(0.0, cube);
             }
-            if let Some((pa, pd)) = &self.data.parallax {
-                put(pa[i], pd[i]);
+            match (&self.data.parallax, &self.data.raw) {
+                (Some(Parallax::Sky(pa, pd)), _) => put(pa[i], pd[i]),
+                (Some(Parallax::AlongScan(f)), Raw::AlongScan { error, .. }) => {
+                    a[col * m + r] = f[i] / error[i].hypot(self.data.jitter);
+                }
+                _ => {}
             }
         }
         a
@@ -1285,7 +1326,7 @@ impl AstrometricPeriodogram {
             y.add_product(-beta[k + 1], cube);
             k += 2;
         }
-        if let Some((pa, pd)) = &self.data.parallax {
+        if let Some(Parallax::Sky(pa, pd)) = &self.data.parallax {
             x.add_product(-beta[k], pa[i]);
             y.add_product(-beta[k], pd[i]);
         }
@@ -1320,6 +1361,9 @@ impl AstrometricPeriodogram {
                     };
                     w.add_product(s, x);
                     w.add_product(c, y);
+                    if let Some(Parallax::AlongScan(f)) = &self.data.parallax {
+                        w.add_product(-beta[self.motion.columns()], f[i]);
+                    }
                     w.value() / error[i].hypot(self.data.jitter)
                 })
                 .collect(),
