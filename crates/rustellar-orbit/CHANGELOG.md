@@ -27,6 +27,9 @@ All notable changes to this crate are recorded here. The format follows
   with four parameters at one frequency), with `Noise::{Scaled, Known}`.
 - `Motion::Jerk`: a cubic term in the motion, with
   `AstrometricParameter::RaJerk` and `DecJerk`.
+- `Astrometry::with_along_scan_parallax_factors`: one parallax factor per
+  along-scan measurement, as along-scan catalogues publish them, in place
+  of a pair projected on the sky; `OrbitError::AlongScanOnly`.
 
 ### Changed
 

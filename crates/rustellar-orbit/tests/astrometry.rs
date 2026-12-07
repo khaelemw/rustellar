@@ -5,7 +5,9 @@
 //! each trial's best orbit; and the jitter, by maximum likelihood and
 //! restricted maximum likelihood, scipy's alongside; and fits with a jerk
 //! in the motion, numpy's alongside; and the periodogram's false-alarm
-//! probabilities and levels, scipy's alongside.
+//! probabilities and levels, scipy's alongside; and fits with along-scan
+//! parallax factors, numpy's and the factors' projection on the sky
+//! alongside.
 
 use std::collections::BTreeMap;
 
@@ -25,6 +27,9 @@ const JERK_EPOCHS: &str = include_str!("reference/astrometry_jerk_epochs.csv");
 const JERK_CASES: &str = include_str!("reference/astrometry_jerk_cases.csv");
 const JERK_FIT: &str = include_str!("reference/astrometry_jerk_fit.csv");
 const FAP: &str = include_str!("reference/astrometry_fap.csv");
+const SCAN_PARALLAX_EPOCHS: &str = include_str!("reference/astrometry_scan_parallax_epochs.csv");
+const SCAN_PARALLAX_CASES: &str = include_str!("reference/astrometry_scan_parallax_cases.csv");
+const SCAN_PARALLAX_FIT: &str = include_str!("reference/astrometry_scan_parallax_fit.csv");
 
 fn fields(csv: &str) -> impl Iterator<Item = Vec<&str>> {
     csv.lines().skip(1).map(|l| l.split(',').collect())
@@ -41,6 +46,11 @@ fn searches() -> BTreeMap<String, (AstrometricPeriodogram, [f64; 3])> {
 
 fn searches_of(cases: &str, epochs: &str) -> BTreeMap<String, (AstrometricPeriodogram, [f64; 3])> {
     let mut out = BTreeMap::new();
+    // The jitter's column, in the cases that have one.
+    let jitter = cases
+        .lines()
+        .next()
+        .and_then(|h| h.split(',').position(|name| name == "jitter"));
     for c in fields(cases) {
         let rows: Vec<Vec<&str>> = fields(epochs).filter(|r| r[0] == c[0]).collect();
         let col = |i: usize| rows.iter().map(|r| num(r[i])).collect::<Vec<f64>>();
@@ -52,6 +62,12 @@ fn searches_of(cases: &str, epochs: &str) -> BTreeMap<String, (AstrometricPeriod
         .unwrap();
         if !rows[0][10].is_empty() {
             data = data.with_parallax_factors(col(10), col(11)).unwrap();
+        }
+        if rows[0].get(12).is_some_and(|f| !f.is_empty()) {
+            data = data.with_along_scan_parallax_factors(col(12)).unwrap();
+        }
+        if let Some(s) = jitter.map(|j| c[j]).filter(|s| !s.is_empty()) {
+            data = data.with_jitter(num(s)).unwrap();
         }
         let motion = match c[2] {
             "static" => Motion::Static,
@@ -279,6 +295,68 @@ fn jerk_against_exact() {
         assert!((fit.chi_squared() - chi).abs() < 1e-12 * chi);
     }
     eprintln!("jerk fits, worst error in standard deviations: ours {ours:.1e}, numpy {numpy:.1e}");
+}
+
+/// Fits with along-scan parallax factors (with no jitter, and with one
+/// fixed) against exact; numpy's alongside, and ours with the factors
+/// projected on the sky instead (`ra = f sin(psi)`, `dec = f cos(psi)`).
+#[test]
+fn along_scan_parallax_against_exact() {
+    let searches = searches_of(SCAN_PARALLAX_CASES, SCAN_PARALLAX_EPOCHS);
+    // The same data with the factors projected on the sky.
+    let projected: BTreeMap<&str, AstrometricPeriodogram> = fields(SCAN_PARALLAX_CASES)
+        .map(|c| {
+            let rows: Vec<Vec<&str>> = fields(SCAN_PARALLAX_EPOCHS)
+                .filter(|r| r[0] == c[0])
+                .collect();
+            let col = |i: usize| rows.iter().map(|r| num(r[i])).collect::<Vec<f64>>();
+            let (psi, f) = (col(9), col(12));
+            let ra = psi.iter().zip(&f).map(|(p, f)| f * p.sin()).collect();
+            let dec = psi.iter().zip(&f).map(|(p, f)| f * p.cos()).collect();
+            let data = Astrometry::along_scan(col(1), &col(7), &col(8), &psi)
+                .unwrap()
+                .with_parallax_factors(ra, dec)
+                .unwrap()
+                .with_jitter(num(c[7]))
+                .unwrap();
+            let search = AstrometricPeriodogram::new(data)
+                .unwrap()
+                .with_reference_time(num(c[3]))
+                .unwrap();
+            (c[0], search)
+        })
+        .collect();
+    let (mut ours, mut sky, mut numpy) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let mut fits = BTreeMap::new();
+    for r in fields(SCAN_PARALLAX_FIT) {
+        let (search, truth) = &searches[r[0]];
+        let fit_of = |s: &AstrometricPeriodogram| {
+            if r[1] == "0" {
+                s.fit_background()
+            } else {
+                s.fit(truth[0], truth[1], truth[2])
+            }
+            .unwrap()
+        };
+        let (fit, other) = fits
+            .entry((r[0], r[1]))
+            .or_insert_with(|| (fit_of(search), fit_of(&projected[r[0]])));
+        let j: usize = r[2].parse().unwrap();
+        let parameter = fit.parameters()[j];
+        let (exact, sd) = (num(r[3]), num(r[4]));
+        let error = (fit.value(parameter).unwrap() - exact).abs() / sd;
+        assert!(error < 1e-12, "{} {} {parameter:?}: {error:e}", r[0], r[1]);
+        let se = fit.standard_error(parameter).unwrap();
+        assert!((se - sd).abs() < 1e-6 * sd, "{} {parameter:?}", r[0]);
+        ours = ours.max(error);
+        sky = sky.max((other.value(parameter).unwrap() - exact).abs() / sd);
+        numpy = numpy.max((num(r[5]) - exact).abs() / sd);
+        let chi = num(r[6]);
+        assert!((fit.chi_squared() - chi).abs() < 1e-12 * chi);
+    }
+    eprintln!(
+        "along-scan parallax fits, worst error in standard deviations: ours {ours:.1e}, projected on the sky {sky:.1e}, numpy {numpy:.1e}"
+    );
 }
 
 /// False-alarm probabilities and levels against the same formulas at 50
