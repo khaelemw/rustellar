@@ -25,6 +25,8 @@
 //!   [`AstrometricPeriodogram::fit`] at one trial, with the covariance;
 //!   a jitter fixed ([`Astrometry::with_jitter`]) or estimated with the fit
 //!   ([`AstrometricPeriodogram::fit_with_jitter`], [`JitterEstimate`]);
+//!   the highest peak's false-alarm probability
+//!   ([`AstrometricPeriodogram::false_alarm_probability`]);
 //!   [`AstrometricOrbit`] between Thiele-Innes and Campbell elements.
 //!
 //! Angles are in radians. Nothing here is tied to an instrument or a
@@ -62,6 +64,7 @@ mod tests;
 pub use astrometry::{
     AstrometricFit, AstrometricLikelihood, AstrometricOrbit, AstrometricParameter,
     AstrometricPeriodogram, AstrometricPeriodogramResult, Astrometry, JitterEstimate, Motion,
+    Noise,
 };
 pub use error::OrbitError;
 pub use joker::{Joker, JokerPrior, JokerSample, JokerSamples, PriorSample};

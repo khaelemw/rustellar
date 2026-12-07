@@ -133,6 +133,16 @@ and faster than the common solvers.
     is from its Fisher information, and every fit gives its Gaussian
     log-likelihood, for model comparison by the Bayesian information
     criterion.
+  - `false_alarm_probability` and `false_alarm_level`: the probability
+    that noise alone gives a periodogram of circular orbits a highest
+    peak at least as high, by Baluev's (2008) alias-free approximation
+    (an upper bound, close for small probabilities) with the four
+    Thiele-Innes constants added at one frequency (`d = 4`: the Rice
+    factor `tau = W z^(3/2) e^-z`, or its normalised form), for errors
+    known (`Noise::Known`) or known but for a common factor
+    (`Noise::Scaled`, the normalised periodogram). In logarithms, so
+    probabilities far below `1e-16` keep their digits; the background's
+    `chi^2` from the residual taken off in double-double.
   - `likelihood` (`AstrometricLikelihood`): the log-likelihood of any
     orbit with the background marginalised exactly (flat priors), for
     sampling an orbit's posterior (as `rustellar-joint` does with radial
@@ -290,6 +300,34 @@ orbit against the exact `chi^2_0` less the exact fall, worst relative
 error: positions 2.1e-15, along scan 5.1e-14, faint 1.7e-15. Its
 log-likelihood against the exact value in `rustellar-joint`'s tests: 7.1e-14
 in `ln L`, numpy's 2.1e-13.
+
+False-alarm probabilities (`tests/astrometry.rs`), on three of the jitter
+cases (300 along-scan measurements, 80 positions, 24 along-scan
+measurements with an acceleration), each noise, at probabilities from 0.5
+to 1e-40: against the same formulas at 80 digits (mpmath's regularised
+incomplete beta and gamma functions and its gamma function, independent of
+the crate's closed forms), worst error over the probability's own
+sensitivity to rounding the fall, and the levels' worst error, against
+the same formulas evaluated directly with scipy 1.18.1's `special`:
+
+| | rustellar-orbit | scipy 1.18.1 |
+|---|--:|--:|
+| Probability, in its conditioning | **1.6** | 5.7e13 (0 below 1e-16) |
+| Level, in eps | **2.4** | - |
+
+In 3,000 simulations of noise alone each (100 along-scan measurements, or
+100 positions, over 1,500 d with a proper motion and parallax; periods
+from 10 to 3,000 d), the fraction of highest peaks at a false-alarm
+probability of at most 0.5, 0.1 and 0.01 (scaled noise):
+
+| Data | 0.5 | 0.1 | 0.01 |
+|---|--:|--:|--:|
+| Along scan | 0.416 | 0.090 | 0.0117 |
+| Positions | 0.445 | 0.092 | 0.0103 |
+
+(standard errors 0.009, 0.0055 and 0.0018): an upper bound, close for
+small probabilities, as Baluev finds for his. With known noise: 0.339,
+0.078, 0.0093 and 0.399, 0.086, 0.0077.
 
 With a jerk in the motion (`tests/astrometry.rs`): 150 along-scan
 measurements with an orbit and 60 positions, against the exact fit
