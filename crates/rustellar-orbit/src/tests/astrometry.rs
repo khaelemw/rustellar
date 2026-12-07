@@ -377,7 +377,12 @@ fn against_exact(search: &AstrometricPeriodogram, periods: &[f64], gap: f64) -> 
 #[test]
 fn grouped_scan_matches_the_exact_one() {
     let truth = AstrometricOrbit::from_campbell(300.0, 0.6, 40.0, 0.8, 1.1, 2.0, 0.7).unwrap();
-    for motion in [Motion::Static, Motion::Linear, Motion::Accelerated] {
+    for motion in [
+        Motion::Static,
+        Motion::Linear,
+        Motion::Accelerated,
+        Motion::Jerk,
+    ] {
         let search = AstrometricPeriodogram::new(grouped_along_scan(&truth, 60))
             .unwrap()
             .with_motion(motion)
@@ -765,4 +770,51 @@ fn fitted_jitter_needs_two_spare_measurements() {
             .unwrap_err(),
         OrbitError::Period
     );
+}
+
+#[test]
+fn jerk_spans_shifted_cubics() {
+    // A motion in decorrelated terms, (tau^2 - c^2) / 2 and (tau^2 - d^2)
+    // tau / 6, is a jerk motion with shifted offsets and proper motion: fitted
+    // exactly, the acceleration and jerk recovered.
+    let (c, d) = (500.0, 700.0);
+    let (g, j) = ([2e-6, -1e-6], [3e-9, -5e-9]);
+    let n = 80;
+    let time: Vec<f64> = (0..n)
+        .map(|i| 25.0 * i as f64 + (i * i % 7) as f64)
+        .collect();
+    let reference = 1000.0;
+    let angle: Vec<f64> = (0..n).map(|i| 2.3 * i as f64).collect();
+    let w: Vec<f64> = time
+        .iter()
+        .zip(&angle)
+        .map(|(&t, &psi)| {
+            let tau = t - reference;
+            let a = 0.5 * (tau * tau - c * c);
+            let b = (tau * tau - d * d) * tau / 6.0;
+            let ra = 1.0 + 0.003 * tau + g[0] * a + j[0] * b;
+            let dec = -2.0 + 0.001 * tau + g[1] * a + j[1] * b;
+            ra * psi.sin() + dec * psi.cos()
+        })
+        .collect();
+    let data = Astrometry::along_scan(time, &w, &vec![0.1; n], &angle).unwrap();
+    let fit = AstrometricPeriodogram::new(data)
+        .unwrap()
+        .with_motion(Motion::Jerk)
+        .unwrap()
+        .with_reference_time(reference)
+        .unwrap()
+        .fit_background()
+        .unwrap();
+    assert!(fit.chi_squared() < 1e-18, "{}", fit.chi_squared());
+    let value = |p| fit.value(p).unwrap();
+    assert!((value(AstrometricParameter::RaJerk) - j[0]).abs() < 1e-18);
+    assert!((value(AstrometricParameter::DecJerk) - j[1]).abs() < 1e-18);
+    assert!((value(AstrometricParameter::RaAcceleration) - g[0]).abs() < 1e-15);
+    // The offset takes -g c^2 / 2, the proper motion -j d^2 / 6.
+    assert!((value(AstrometricParameter::RaOffset) - (1.0 - 0.5 * g[0] * c * c)).abs() < 1e-10);
+    assert!(
+        (value(AstrometricParameter::DecProperMotion) - (0.001 - j[1] * d * d / 6.0)).abs() < 1e-13
+    );
+    assert_eq!(fit.parameters().len(), 8);
 }

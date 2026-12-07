@@ -3,7 +3,8 @@
 //! numpy's alongside; the background alone, numpy's and htof's alongside;
 //! the orbit's offsets, orvara's alongside; and the likelihood's `chi^2` at
 //! each trial's best orbit; and the jitter, by maximum likelihood and
-//! restricted maximum likelihood, scipy's alongside.
+//! restricted maximum likelihood, scipy's alongside; and fits with a jerk
+//! in the motion, numpy's alongside.
 
 use std::collections::BTreeMap;
 
@@ -19,6 +20,9 @@ const ORVARA: &str = include_str!("reference/astrometry_orvara.csv");
 const JITTER_EPOCHS: &str = include_str!("reference/astrometry_jitter_epochs.csv");
 const JITTER_CASES: &str = include_str!("reference/astrometry_jitter_cases.csv");
 const JITTER: &str = include_str!("reference/astrometry_jitter.csv");
+const JERK_EPOCHS: &str = include_str!("reference/astrometry_jerk_epochs.csv");
+const JERK_CASES: &str = include_str!("reference/astrometry_jerk_cases.csv");
+const JERK_FIT: &str = include_str!("reference/astrometry_jerk_fit.csv");
 
 fn fields(csv: &str) -> impl Iterator<Item = Vec<&str>> {
     csv.lines().skip(1).map(|l| l.split(',').collect())
@@ -50,6 +54,7 @@ fn searches_of(cases: &str, epochs: &str) -> BTreeMap<String, (AstrometricPeriod
         let motion = match c[2] {
             "static" => Motion::Static,
             "linear" => Motion::Linear,
+            "jerk" => Motion::Jerk,
             _ => Motion::Accelerated,
         };
         let search = AstrometricPeriodogram::new(data)
@@ -58,7 +63,9 @@ fn searches_of(cases: &str, epochs: &str) -> BTreeMap<String, (AstrometricPeriod
             .unwrap()
             .with_reference_time(num(c[3]))
             .unwrap();
-        out.insert(c[0].to_owned(), (search, [num(c[4]), num(c[5]), num(c[6])]));
+        // A case with no orbit has no truth.
+        let truth = |i: usize| c[i].parse().unwrap_or(f64::NAN);
+        out.insert(c[0].to_owned(), (search, [truth(4), truth(5), truth(6)]));
     }
     out
 }
@@ -237,4 +244,37 @@ fn jitter_against_exact() {
         "jitter, worst relative error: ours {ours:.1e}, scipy BFGS {joint:.1e}, scipy bounded {profile:.1e}; log-likelihood {likelihood:.1e}"
     );
     assert!(ours < joint && ours < profile);
+}
+
+/// Fits with a jerk in the motion against the exact fit (mpmath, 50
+/// digits): every parameter within 1e-12 of its standard deviation,
+/// `chi^2` within 1e-12 relative; numpy's lstsq alongside.
+#[test]
+fn jerk_against_exact() {
+    let searches = searches_of(JERK_CASES, JERK_EPOCHS);
+    let (mut ours, mut numpy) = (0.0_f64, 0.0_f64);
+    let mut fits = BTreeMap::new();
+    for r in fields(JERK_FIT) {
+        let (search, truth) = &searches[r[0]];
+        let fit = fits.entry((r[0], r[1])).or_insert_with(|| {
+            if r[1] == "0" {
+                search.fit_background()
+            } else {
+                search.fit(truth[0], truth[1], truth[2])
+            }
+            .unwrap()
+        });
+        let j: usize = r[2].parse().unwrap();
+        let parameter = fit.parameters()[j];
+        let (exact, sd) = (num(r[3]), num(r[4]));
+        let error = (fit.value(parameter).unwrap() - exact).abs() / sd;
+        assert!(error < 1e-12, "{} {} {parameter:?}: {error:e}", r[0], r[1]);
+        let se = fit.standard_error(parameter).unwrap();
+        assert!((se - sd).abs() < 1e-6 * sd, "{} {parameter:?}", r[0]);
+        ours = ours.max(error);
+        numpy = numpy.max((num(r[5]) - exact).abs() / sd);
+        let chi = num(r[6]);
+        assert!((fit.chi_squared() - chi).abs() < 1e-12 * chi);
+    }
+    eprintln!("jerk fits, worst error in standard deviations: ours {ours:.1e}, numpy {numpy:.1e}");
 }
