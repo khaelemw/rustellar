@@ -281,3 +281,143 @@ fn likelihood_matches_the_normal_equations() {
     assert!((likelihood.chi_squared(&orbit) - chi2).abs() < 1e-10 * chi2);
     assert!((likelihood.log_likelihood(&orbit) - expected).abs() < 1e-10 * expected.abs());
 }
+
+/// Along-scan measurements in groups of nine a few seconds apart, the
+/// groups days apart at irregular times, of an eccentric orbit with a
+/// proper motion, a parallax and deterministic noise.
+fn grouped_along_scan(orbit: &AstrometricOrbit, groups: usize) -> Astrometry {
+    let (mut time, mut w, mut psi, mut pa, mut pd) = (vec![], vec![], vec![], vec![], vec![]);
+    for g in 0..groups {
+        let start = 31.0 * g as f64 + 9.0 * ((g * g % 11) as f64 / 11.0);
+        let angle = 2.3 * g as f64;
+        for k in 0..9 {
+            let t = start + 5e-5 * k as f64;
+            let (x, y) = orbit.offset(t);
+            let (fa, fd) = ((t / 58.1).sin(), 0.4 * (t / 58.1).cos());
+            let wiggle = 0.03 * (((g * 9 + k) * 7919 % 113) as f64 / 56.0 - 1.0);
+            let (s, c) = (angle + 1e-6 * k as f64).sin_cos();
+            let ra = x + 1.5 + 0.004 * (t - 900.0) + 3.0 * fa;
+            let dec = y - 0.5 - 0.002 * (t - 900.0) + 3.0 * fd;
+            time.push(t);
+            w.push(ra * s + dec * c + wiggle);
+            psi.push(angle + 1e-6 * k as f64);
+            pa.push(fa);
+            pd.push(fd);
+        }
+    }
+    let n = time.len();
+    let error: Vec<f64> = (0..n)
+        .map(|i| 0.1 + 0.05 * ((i % 9) as f64 / 8.0))
+        .collect();
+    Astrometry::along_scan(time, &w, &error, &psi)
+        .unwrap()
+        .with_parallax_factors(pa, pd)
+        .unwrap()
+}
+
+/// The largest relative difference in the per-period best fall, and the
+/// periods whose best trial differs.
+fn against_exact(search: &AstrometricPeriodogram, periods: &[f64], gap: f64) -> (f64, usize, bool) {
+    let exact = search.run(periods, NonZeroUsize::MIN).unwrap();
+    let grouped = search
+        .clone()
+        .with_groups(gap)
+        .unwrap()
+        .run(periods, NonZeroUsize::MIN)
+        .unwrap();
+    let worst = exact
+        .delta_chi_squared()
+        .iter()
+        .zip(grouped.delta_chi_squared())
+        .map(|(a, b)| (a - b).abs() / a.max(1.0))
+        .fold(0.0, f64::max);
+    let moved = (0..periods.len())
+        .filter(|&i| {
+            exact.eccentricities()[i] != grouped.eccentricities()[i]
+                || exact.times_of_periastron()[i] != grouped.times_of_periastron()[i]
+        })
+        .count();
+    (worst, moved, exact.best() == grouped.best())
+}
+
+#[test]
+fn grouped_scan_matches_the_exact_one() {
+    let truth = AstrometricOrbit::from_campbell(300.0, 0.6, 40.0, 0.8, 1.1, 2.0, 0.7).unwrap();
+    for motion in [Motion::Static, Motion::Linear, Motion::Accelerated] {
+        let search = AstrometricPeriodogram::new(grouped_along_scan(&truth, 60))
+            .unwrap()
+            .with_motion(motion)
+            .unwrap()
+            .with_eccentricities(vec![0.0, 0.3, 0.6, 0.9], 8)
+            .unwrap();
+        let periods = search.periods(10.0, 3000.0, 3.0).unwrap();
+        let (worst, moved, same) = against_exact(&search, &periods, 0.01);
+        // The second-order error of the orbit within a group: largest at
+        // the shortest periods.
+        assert!(worst < 1e-5, "{motion:?}: {worst:e}");
+        assert_eq!(moved, 0, "{motion:?}");
+        assert!(same, "{motion:?}");
+    }
+}
+
+#[test]
+fn groups_of_one_epoch_are_exact_but_for_rounding() {
+    // Two-dimensional positions with correlated errors (two rows per
+    // epoch): with no gap every epoch is its own group, so only the normal
+    // equations' rounding is left.
+    let truth = AstrometricOrbit::from_campbell(310.0, 0.4, 77.0, 0.5, 1.0, 2.0, 0.6).unwrap();
+    let search = AstrometricPeriodogram::new(positions(&truth, 60, 0.05))
+        .unwrap()
+        .with_motion(Motion::Accelerated)
+        .unwrap()
+        .with_eccentricities(vec![0.0, 0.3, 0.6], 5)
+        .unwrap();
+    let periods = search.periods(20.0, 2000.0, 3.0).unwrap();
+    let (worst, moved, same) = against_exact(&search, &periods, 0.0);
+    assert!(worst < 1e-9, "{worst:e}");
+    assert_eq!(moved, 0);
+    assert!(same);
+}
+
+#[test]
+fn grouped_scan_is_the_same_on_any_number_of_threads() {
+    let truth = AstrometricOrbit::from_campbell(300.0, 0.6, 40.0, 0.8, 1.1, 2.0, 0.7).unwrap();
+    let search = AstrometricPeriodogram::new(grouped_along_scan(&truth, 40))
+        .unwrap()
+        .with_eccentricities(vec![0.0, 0.5], 6)
+        .unwrap()
+        .with_groups(0.01)
+        .unwrap();
+    let periods = search.periods(10.0, 2000.0, 3.0).unwrap();
+    let one = search.run(&periods, NonZeroUsize::MIN).unwrap();
+    let four = search.run(&periods, NonZeroUsize::new(4).unwrap()).unwrap();
+    assert_eq!(one, four);
+}
+
+#[test]
+fn grouped_scan_finds_the_orbit() {
+    let truth = AstrometricOrbit::from_campbell(300.0, 0.6, 40.0, 0.8, 1.1, 2.0, 0.7).unwrap();
+    let search = AstrometricPeriodogram::new(grouped_along_scan(&truth, 60))
+        .unwrap()
+        .with_eccentricities(vec![0.0, 0.3, 0.6, 0.9], 8)
+        .unwrap()
+        .with_groups(0.01)
+        .unwrap();
+    let periods = search.periods(10.0, 3000.0, 3.0).unwrap();
+    let result = search.run(&periods, NonZeroUsize::MIN).unwrap();
+    let best = result.periods()[result.best()];
+    assert!((best - 300.0).abs() < 15.0, "{best}");
+    assert!((result.eccentricities()[result.best()] - 0.6).abs() < 0.31);
+}
+
+#[test]
+fn rejects_a_bad_gap() {
+    let truth = AstrometricOrbit::from_campbell(300.0, 0.6, 40.0, 0.8, 1.1, 2.0, 0.7).unwrap();
+    let search = AstrometricPeriodogram::new(grouped_along_scan(&truth, 10)).unwrap();
+    for gap in [-1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            search.clone().with_groups(gap).unwrap_err(),
+            OrbitError::NotFinite
+        );
+    }
+}
