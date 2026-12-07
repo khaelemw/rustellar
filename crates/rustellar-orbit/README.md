@@ -109,9 +109,10 @@ and faster than the common solvers.
     branch-free form the compiler vectorises. A trial whose columns lie
     nearly in the background's span (a Cholesky pivot below `1e-8` of its
     diagonal) is scored by the exact QR. On along-scan data in groups of
-    nine within a minute, the falls stayed within `1.1e-6` of the exact
-    scan's, with the same best trial at every period, 19 to 42 times
-    faster. `fit` and `likelihood` stay exact.
+    nine within a minute (8 datasets, 558 to 1,663 measurements), the
+    falls stayed within `1.6e-6` of the exact scan's, with the same best
+    trial at every period; 27 times faster on a generic x86-64 build, 41
+    with AVX2 and FMA enabled. `fit` and `likelihood` stay exact.
   - `fit` at one trial and `fit_background` with no orbit
     (`AstrometricFit`): every linear parameter with its covariance, by QR,
     and the Campbell elements' covariance propagated from it.
