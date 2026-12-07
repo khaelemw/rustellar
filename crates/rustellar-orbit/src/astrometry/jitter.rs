@@ -65,7 +65,8 @@ impl AstrometricPeriodogram {
     /// let n = 400;
     /// let time: Vec<f64> = (0..n).map(|i| 3.7 * f64::from(i)).collect();
     /// let angle: Vec<f64> = (0..n).map(|i| 0.7 * f64::from(i)).collect();
-    /// let noise = |i: i32| 0.3 * (f64::from(i) * 12.9898).sin() * 1.4142;
+    /// // Uniform scatter of standard deviation 0.3 from a hash of i.
+    /// let noise = |i: i32| ((f64::from(i).sin() * 43758.5453).rem_euclid(1.0) - 0.5) * 1.0392;
     /// let abscissa: Vec<f64> = (0..n)
     ///     .map(|i| {
     ///         let t = time[i as usize];

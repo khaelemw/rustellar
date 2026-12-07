@@ -4,12 +4,13 @@
 //! the orbit's offsets, orvara's alongside; and the likelihood's `chi^2` at
 //! each trial's best orbit; and the jitter, by maximum likelihood and
 //! restricted maximum likelihood, scipy's alongside; and fits with a jerk
-//! in the motion, numpy's alongside.
+//! in the motion, numpy's alongside; and the periodogram's false-alarm
+//! probabilities and levels, scipy's alongside.
 
 use std::collections::BTreeMap;
 
 use rustellar_orbit::{
-    AstrometricOrbit, AstrometricPeriodogram, Astrometry, JitterEstimate, Motion,
+    AstrometricOrbit, AstrometricPeriodogram, Astrometry, JitterEstimate, Motion, Noise,
 };
 
 const EPOCHS: &str = include_str!("reference/astrometry_epochs.csv");
@@ -23,6 +24,7 @@ const JITTER: &str = include_str!("reference/astrometry_jitter.csv");
 const JERK_EPOCHS: &str = include_str!("reference/astrometry_jerk_epochs.csv");
 const JERK_CASES: &str = include_str!("reference/astrometry_jerk_cases.csv");
 const JERK_FIT: &str = include_str!("reference/astrometry_jerk_fit.csv");
+const FAP: &str = include_str!("reference/astrometry_fap.csv");
 
 fn fields(csv: &str) -> impl Iterator<Item = Vec<&str>> {
     csv.lines().skip(1).map(|l| l.split(',').collect())
@@ -277,4 +279,147 @@ fn jerk_against_exact() {
         assert!((fit.chi_squared() - chi).abs() < 1e-12 * chi);
     }
     eprintln!("jerk fits, worst error in standard deviations: ours {ours:.1e}, numpy {numpy:.1e}");
+}
+
+/// False-alarm probabilities and levels against the same formulas at 50
+/// digits (mpmath; Baluev 2008 with four parameters at one frequency), for
+/// probabilities from 0.5 to 1e-40, each noise; scipy's direct evaluation
+/// alongside. Each error is over the probability's own sensitivity to
+/// rounding the fall (`|d ln FAP / d ln fall|` times the float epsilon,
+/// at least 1), in units of that.
+#[test]
+fn false_alarm_against_exact() {
+    let searches = searches_of(JITTER_CASES, JITTER_EPOCHS);
+    let (mut probability, mut level, mut scipy) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for r in fields(FAP) {
+        let (search, _) = &searches[r[0]];
+        let noise = if r[1] == "scaled" {
+            Noise::Scaled
+        } else {
+            Noise::Known
+        };
+        let (p, exact_level, fall, exact) = (num(r[2]), num(r[3]), num(r[4]), num(r[5]));
+        let fap = |x: f64| search.false_alarm_probability(x, 0.1, noise).unwrap();
+        // The condition number of the probability in the fall.
+        let h = 1e-10 * fall;
+        let slope = ((fap(fall + h) / fap(fall - h)).ln() / (2.0 * h) * fall).abs();
+        let unit = f64::EPSILON * slope.max(1.0);
+        let error = (fap(fall) - exact).abs() / exact / unit;
+        assert!(slope.is_finite(), "{} {} {p}", r[0], r[1]);
+        assert!(error < 4.0, "{} {} {p}: {error}", r[0], r[1]);
+        probability = probability.max(error);
+        let theirs = (num(r[6]) - exact).abs() / exact / unit;
+        scipy = scipy.max(theirs);
+        let found = search.false_alarm_level(p, 0.1, noise).unwrap();
+        let error = (found - exact_level).abs() / exact_level / f64::EPSILON;
+        assert!(error < 4.0, "{} {} {p}: level {error}", r[0], r[1]);
+        level = level.max(error);
+    }
+    eprintln!(
+        "false alarms, worst error over its conditioning: ours {probability:.1}, scipy {scipy:.1e}; level {level:.1} eps"
+    );
+}
+
+/// A small generator for the simulations: splitmix64, and normal deviates
+/// by Box-Muller.
+struct Gauss(u64);
+
+impl Gauss {
+    fn uniform(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        #[allow(clippy::cast_precision_loss)]
+        let u = ((z >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
+        u
+    }
+
+    fn normal(&mut self) -> f64 {
+        let (a, b) = (self.uniform(), self.uniform());
+        (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+    }
+}
+
+/// The fraction of `runs` simulations of noise alone whose highest peak's
+/// false-alarm probability is at most each of `levels`, for each noise.
+fn simulated(positions: bool, runs: usize, levels: &[f64]) -> Vec<(Noise, f64, f64)> {
+    let mut rng = Gauss(0x5eed_0046_fa1e_a1a3);
+    let n = 100;
+    let mut time: Vec<f64> = (0..n).map(|_| 1500.0 * rng.uniform()).collect();
+    time.sort_by(f64::total_cmp);
+    let angle: Vec<f64> = (0..n)
+        .map(|_| std::f64::consts::TAU * rng.uniform())
+        .collect();
+    let error: Vec<f64> = (0..n).map(|_| 0.05 + 0.1 * rng.uniform()).collect();
+    let pa: Vec<f64> = time.iter().map(|t| (t / 58.1).sin()).collect();
+    let pd: Vec<f64> = time.iter().map(|t| 0.4 * (t / 58.1).cos()).collect();
+    let threads = std::thread::available_parallelism().unwrap();
+    let mut found: Vec<(Noise, f64, Vec<f64>)> = Vec::new();
+    let mut periods = Vec::new();
+    for _ in 0..runs {
+        let data = if positions {
+            let ra: Vec<f64> = error.iter().map(|e| e * rng.normal()).collect();
+            let dec: Vec<f64> = error.iter().map(|e| e * rng.normal()).collect();
+            Astrometry::positions(time.clone(), &ra, &dec, &error, &error, None)
+        } else {
+            let w: Vec<f64> = error.iter().map(|e| e * rng.normal()).collect();
+            Astrometry::along_scan(time.clone(), &w, &error, &angle)
+        }
+        .unwrap()
+        .with_parallax_factors(pa.clone(), pd.clone())
+        .unwrap();
+        let search = AstrometricPeriodogram::new(data).unwrap();
+        if periods.is_empty() {
+            periods = search.periods(10.0, 3000.0, 5.0).unwrap();
+        }
+        let result = search.run(&periods, threads).unwrap();
+        let peak = result.delta_chi_squared()[result.best()];
+        for noise in [Noise::Scaled, Noise::Known] {
+            let fap = search.false_alarm_probability(peak, 0.1, noise).unwrap();
+            for &p in levels {
+                match found.iter_mut().find(|f| f.0 == noise && f.1 == p) {
+                    Some(f) => f.2.push(fap),
+                    None => found.push((noise, p, vec![fap])),
+                }
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|(noise, p, faps)| {
+            #[allow(clippy::cast_precision_loss)]
+            let seen = faps.iter().filter(|&&f| f <= p).count() as f64 / faps.len() as f64;
+            (noise, p, seen)
+        })
+        .collect()
+}
+
+/// In simulations of noise alone (100 along-scan measurements or 100
+/// positions over 1,500 d, a proper motion and parallax; periods from 10
+/// to 3,000 d), the fraction of highest peaks at a false-alarm probability
+/// of at most `p` is at most `p` (it is an upper bound) and close to it
+/// for small `p`. 3,000 runs each: `cargo test --release -- --ignored`.
+#[test]
+#[ignore = "slow: 6,000 periodograms"]
+fn false_alarm_against_simulated_noise() {
+    let runs = 3000;
+    for positions in [false, true] {
+        for (noise, p, seen) in simulated(positions, runs, &[0.5, 0.1, 0.01]) {
+            #[allow(clippy::cast_precision_loss)]
+            let sigma = (p * (1.0 - p) / runs as f64).sqrt();
+            eprintln!("positions {positions} {noise:?} p {p}: seen {seen:.4} (sigma {sigma:.4})");
+            assert!(seen <= p + 3.0 * sigma, "{noise:?} {p}: {seen}");
+            assert!(seen >= 0.5 * p, "{noise:?} {p}: {seen}");
+        }
+    }
+}
+
+/// A light version of the above for every run: 150 along-scan runs at 0.5.
+#[test]
+fn false_alarm_against_a_few_simulations() {
+    for (noise, p, seen) in simulated(false, 150, &[0.5]) {
+        assert!(seen <= p + 0.13 && seen >= 0.25, "{noise:?} {p}: {seen}");
+    }
 }

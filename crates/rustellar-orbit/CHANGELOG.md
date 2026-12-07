@@ -22,6 +22,9 @@ All notable changes to this crate are recorded here. The format follows
   restricted maximum likelihood (`JitterEstimate`), with the linear
   parameters profiled; `AstrometricFit::log_likelihood`, `jitter` and
   `jitter_standard_error`; `OrbitError::Jitter`.
+- `AstrometricPeriodogram::false_alarm_probability` and
+  `false_alarm_level` for a periodogram of circular orbits (Baluev 2008
+  with four parameters at one frequency), with `Noise::{Scaled, Known}`.
 - `Motion::Jerk`: a cubic term in the motion, with
   `AstrometricParameter::RaJerk` and `DecJerk`.
 

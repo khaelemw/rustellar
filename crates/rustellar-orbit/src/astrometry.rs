@@ -15,8 +15,10 @@ use crate::kepler::Kepler;
 use crate::lanes;
 use crate::lm::{Householder, covariance, dot};
 
+mod fap;
 mod jitter;
 
+pub use fap::Noise;
 pub use jitter::JitterEstimate;
 
 /// How the star moves apart from its orbit: a polynomial in time from the
@@ -1241,6 +1243,20 @@ impl AstrometricPeriodogram {
             residual,
             constant,
         })
+    }
+
+    /// The background's `chi^2`, as [`Self::chi_squared_null`] but from
+    /// the residual of the fitted background taken off the measurements as
+    /// given in double-double before whitening (as [`Self::likelihood`]),
+    /// so its rounding is the residual's size, not the positions'.
+    fn chi_squared_background(&self) -> Result<f64, OrbitError> {
+        let setup = self.setup()?;
+        let mut z = self.data.y.clone();
+        setup.background.apply_transpose(&mut z);
+        let beta = setup.background.solve(&z).ok_or(OrbitError::Degenerate)?;
+        let mut r = self.residual(&beta);
+        setup.background.apply_transpose(&mut r);
+        Ok(dot(&r[setup.p..], &r[setup.p..]))
     }
 
     /// `(ra, dec)` at epoch `i` less the background `beta`, in
