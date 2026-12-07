@@ -477,7 +477,11 @@ fn speed_report(name: &str, threads: NonZeroUsize) -> String {
                 &orbit::run_astrometry(3),
                 &references(orbit::astrometry_reference()),
             );
-            format!("{kepler}\n{rv}\n{joker}\n{astrometry}")
+            let jitter = orbit::jitter_report(
+                &orbit::run_jitter(3),
+                &references(orbit::jitter_reference()),
+            );
+            format!("{kepler}\n{rv}\n{joker}\n{astrometry}\n{jitter}")
         }
         _ => tls::report(
             &{
