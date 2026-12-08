@@ -22,7 +22,7 @@ use crate::lm::Householder;
 pub(crate) const GUARD: f64 = 1e-8;
 
 /// The most background columns (offsets, motion to the jerk, parallax).
-const MAX_P: usize = 9;
+pub(crate) const MAX_P: usize = 9;
 
 /// Per group, with offsets `dt` from its time: `uu, uv, vv` times `1, dt,
 /// dt^2` (9), `ur, vr` times `1, dt` (4), then `u q_k, v q_k` times `1, dt`

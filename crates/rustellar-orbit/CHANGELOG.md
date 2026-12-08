@@ -30,6 +30,11 @@ All notable changes to this crate are recorded here. The format follows
 - `Astrometry::with_along_scan_parallax_factors`: one parallax factor per
   along-scan measurement, as along-scan catalogues publish them, in place
   of a pair projected on the sky; `OrbitError::AlongScanOnly`.
+- `AstrometricPeriodogram::with_known_orbits`: orbits of given period,
+  eccentricity and time of periastron whose Thiele-Innes constants join the
+  background, for joint fits of several companions and a scan for one more;
+  `AstrometricParameter::KnownA` to `KnownG` and
+  `AstrometricFit::known_orbits`.
 
 ### Changed
 
