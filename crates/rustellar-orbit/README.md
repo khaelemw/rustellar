@@ -121,6 +121,16 @@ and faster than the common solvers.
   - `fit` at one trial and `fit_background` with no orbit
     (`AstrometricFit`): every linear parameter with its covariance, by QR,
     and the Campbell elements' covariance propagated from it.
+  - `with_known_orbits`: orbits of given period, eccentricity and time of
+    periastron whose Thiele-Innes constants join the linear background, so
+    several companions are fitted together (each orbit is linear in its
+    own four constants, as Wright & Howard 2009 use for several planets):
+    `fit` is then the joint fit of the known orbits and the trial one,
+    `fit_background` the known orbits alone, and `run` scans for one more
+    orbit with the known orbits' constants fitted at every trial. The
+    jitter fits, likelihood and false-alarm probability count their
+    columns. The grouped scan holds up to nine background columns; past
+    them `run` scans exactly.
   - A jitter: a standard deviation added in quadrature to every
     measurement's error (to both coordinates' for positions, their
     covariance kept), fixed with `Astrometry::with_jitter` (for a
@@ -345,6 +355,12 @@ factors projected on the sky (`ra = f sin(psi)`, `dec = f cos(psi)`)
 give 2.4e-13 too, and agree with them to 1e-11 standard deviations on
 random scan angles, the jitter fixed or fitted; the factors along the
 scan save the projection and enter each measurement exactly.
+
+With two orbits (`tests/astrometry.rs`): 200 along-scan measurements with a
+proper motion and 80 positions with an acceleration, each with two orbits,
+both known or one known and one the trial, against the exact joint fit
+(mpmath, 50 digits), worst parameter's error in its standard deviations:
+rustellar-orbit **2.5e-13**, numpy 2.4.3's `lstsq` 1.2e-9.
 
 The offset on eight orbits (`e` from 0 to 0.999, 40 times each), worst
 error over the semi-major axis: rustellar-orbit 5.6e-16, orvara 1.2.1's

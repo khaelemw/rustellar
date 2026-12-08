@@ -320,13 +320,21 @@ fn likelihood_matches_the_normal_equations() {
 /// groups days apart at irregular times, of an eccentric orbit with a
 /// proper motion, a parallax and deterministic noise.
 fn grouped_along_scan(orbit: &AstrometricOrbit, groups: usize) -> Astrometry {
+    grouped_along_scan_of(std::slice::from_ref(orbit), groups)
+}
+
+/// As [`grouped_along_scan`] with the sum of `orbits`.
+fn grouped_along_scan_of(orbits: &[AstrometricOrbit], groups: usize) -> Astrometry {
     let (mut time, mut w, mut psi, mut pa, mut pd) = (vec![], vec![], vec![], vec![], vec![]);
     for g in 0..groups {
         let start = 31.0 * g as f64 + 9.0 * ((g * g % 11) as f64 / 11.0);
         let angle = 2.3 * g as f64;
         for k in 0..9 {
             let t = start + 5e-5 * k as f64;
-            let (x, y) = orbit.offset(t);
+            let (x, y) = orbits[1..].iter().fold(orbits[0].offset(t), |(x, y), o| {
+                let (dx, dy) = o.offset(t);
+                (x + dx, y + dy)
+            });
             let (fa, fd) = ((t / 58.1).sin(), 0.4 * (t / 58.1).cos());
             let wiggle = 0.03 * (((g * 9 + k) * 7919 % 113) as f64 / 56.0 - 1.0);
             let (s, c) = (angle + 1e-6 * k as f64).sin_cos();
@@ -978,4 +986,156 @@ fn along_scan_parallax_rejects_bad_factors() {
             OrbitError::NotFinite
         );
     }
+}
+
+/// One known orbit fitted with the background alone is the fit at that
+/// orbit: the same `chi^2`, likelihood, constants and errors, with the
+/// errors as given and with a fitted jitter.
+#[test]
+fn one_known_orbit_is_the_fit_at_that_orbit() {
+    let (p, e, tp) = (300.0, 0.6, 40.0);
+    let truth = AstrometricOrbit::from_campbell(p, e, tp, 0.8, 1.1, 2.0, 0.7).unwrap();
+    let search =
+        AstrometricPeriodogram::new(Scan::new(Some(&truth), 80, 0.3, 3).data(1.0)).unwrap();
+    let known = search.clone().with_known_orbits(&[(p, e, tp)]).unwrap();
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-10 * a.abs().max(b.abs());
+    let ml = JitterEstimate::MaximumLikelihood;
+    let pairs = [
+        (
+            known.fit_background().unwrap(),
+            search.fit(p, e, tp).unwrap(),
+        ),
+        (
+            known.fit_background_with_jitter(ml).unwrap(),
+            search.fit_with_jitter(p, e, tp, ml).unwrap(),
+        ),
+    ];
+    assert!(pairs[1].1.jitter() > 0.1, "{}", pairs[1].1.jitter());
+    for (a, b) in &pairs {
+        assert!(a.orbit().is_none());
+        assert_eq!(a.known_orbits().len(), 1);
+        assert!(close(a.chi_squared(), b.chi_squared()));
+        assert!(close(a.log_likelihood(), b.log_likelihood()));
+        assert_eq!(a.jitter() == 0.0, b.jitter() == 0.0);
+        assert!(a.jitter() == 0.0 || close(a.jitter(), b.jitter()));
+        let (ka, kb) = (
+            a.known_orbits()[0].thiele_innes(),
+            b.orbit().unwrap().thiele_innes(),
+        );
+        for k in 0..4 {
+            assert!(close(ka[k], kb[k]), "{k}: {} {}", ka[k], kb[k]);
+        }
+        for (q, r) in [
+            (AstrometricParameter::KnownA(0), AstrometricParameter::A),
+            (AstrometricParameter::KnownB(0), AstrometricParameter::B),
+            (AstrometricParameter::KnownF(0), AstrometricParameter::F),
+            (AstrometricParameter::KnownG(0), AstrometricParameter::G),
+        ] {
+            assert!(close(a.value(q).unwrap(), b.value(r).unwrap()));
+            assert!(close(
+                a.standard_error(q).unwrap(),
+                b.standard_error(r).unwrap()
+            ));
+        }
+        assert_eq!(
+            a.value(AstrometricParameter::A).unwrap_err(),
+            OrbitError::Index
+        );
+    }
+}
+
+/// The likelihood with a known orbit, at the trial orbit of the joint fit,
+/// is the joint fit's `chi^2`: along the scan with the parallax factors as
+/// a pair or along the scan, and for positions.
+#[test]
+fn likelihood_with_a_known_orbit_is_the_joint_fit() {
+    let truth = AstrometricOrbit::from_campbell(300.0, 0.6, 40.0, 0.8, 1.1, 2.0, 0.7).unwrap();
+    let scan = Scan::new(Some(&truth), 80, 0.0, 6);
+    for (name, data) in [
+        ("pair", scan.data(1.0)),
+        ("along", scan.along()),
+        ("positions", positions(&truth, 40, 0.05)),
+    ] {
+        let search = AstrometricPeriodogram::new(data)
+            .unwrap()
+            .with_motion(Motion::Accelerated)
+            .unwrap()
+            .with_known_orbits(&[(120.0, 0.2, 10.0)])
+            .unwrap();
+        let fit = search.fit(300.0, 0.6, 40.0).unwrap();
+        let at = search
+            .likelihood()
+            .unwrap()
+            .chi_squared(fit.orbit().unwrap());
+        let chi = fit.chi_squared();
+        assert!((at - chi).abs() < 1e-9 * chi, "{name}: {at} against {chi}");
+    }
+}
+
+/// With a known orbit the scan finds a second one; at nine background
+/// columns the grouped scan is close to the exact one, and past them (a
+/// jerk) the grouped scan is the exact one.
+#[test]
+fn scan_with_a_known_orbit() {
+    let a = AstrometricOrbit::from_campbell(300.0, 0.6, 40.0, 0.8, 1.1, 2.0, 0.7).unwrap();
+    let b = AstrometricOrbit::from_campbell(70.0, 0.2, 5.0, 0.4, 0.6, 1.0, 2.5).unwrap();
+    let search = AstrometricPeriodogram::new(grouped_along_scan_of(&[a, b], 60))
+        .unwrap()
+        .with_known_orbits(&[(300.0, 0.6, 40.0)])
+        .unwrap()
+        .with_eccentricities(vec![0.0, 0.2, 0.4, 0.6], 8)
+        .unwrap();
+    let periods = search.periods(10.0, 3000.0, 3.0).unwrap();
+    let (worst, moved, same) = against_exact(&search, &periods, 0.01);
+    assert!(worst < 1e-5, "{worst:e}");
+    assert_eq!(moved, 0);
+    assert!(same);
+    let found = search
+        .clone()
+        .with_groups(0.01)
+        .unwrap()
+        .run(&periods, NonZeroUsize::MIN)
+        .unwrap();
+    let best = periods[found.best()];
+    assert!((best / 70.0 - 1.0).abs() < 0.01, "{best}");
+    let jerk = search.with_motion(Motion::Jerk).unwrap();
+    let exact = jerk.run(&periods, NonZeroUsize::MIN).unwrap();
+    let grouped = jerk
+        .with_groups(0.01)
+        .unwrap()
+        .run(&periods, NonZeroUsize::MIN)
+        .unwrap();
+    assert_eq!(exact, grouped);
+}
+
+#[test]
+fn rejects_bad_known_orbits() {
+    let truth = AstrometricOrbit::from_campbell(300.0, 0.6, 40.0, 0.8, 1.1, 2.0, 0.7).unwrap();
+    let search = AstrometricPeriodogram::new(grouped_along_scan(&truth, 10)).unwrap();
+    let with = |orbit: (f64, f64, f64)| search.clone().with_known_orbits(&[orbit]).unwrap_err();
+    for p in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(with((p, 0.1, 0.0)), OrbitError::Period);
+    }
+    for e in [-0.1, 1.0, f64::NAN] {
+        assert_eq!(with((100.0, e, 0.0)), OrbitError::Eccentricity);
+    }
+    for tp in [f64::NAN, f64::INFINITY] {
+        assert_eq!(with((100.0, 0.1, tp)), OrbitError::NotFinite);
+    }
+    // Replaced, not added to.
+    let once = search
+        .clone()
+        .with_known_orbits(&[(100.0, 0.1, 0.0)])
+        .unwrap();
+    assert_eq!(once.with_known_orbits(&[]).unwrap(), search);
+    // Twelve measurements: the offsets and proper motion, a known orbit and
+    // the trial orbit leave none spare.
+    let time: Vec<f64> = (0..12).map(|i| 30.0 * f64::from(i)).collect();
+    let angle: Vec<f64> = (0..12).map(|i| 0.7 * f64::from(i)).collect();
+    let few = Astrometry::along_scan(time, &[0.0; 12], &[1.0; 12], &angle).unwrap();
+    let few = AstrometricPeriodogram::new(few).unwrap();
+    assert_eq!(
+        few.with_known_orbits(&[(100.0, 0.1, 0.0)]).unwrap_err(),
+        OrbitError::TooFewPoints
+    );
 }

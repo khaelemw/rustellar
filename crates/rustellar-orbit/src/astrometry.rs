@@ -10,7 +10,7 @@ use std::num::NonZeroUsize;
 use std::thread;
 
 use crate::error::OrbitError;
-use crate::grouped::Grouped;
+use crate::grouped::{Grouped, MAX_P};
 use crate::kepler::Kepler;
 use crate::lanes;
 use crate::lm::{Householder, covariance, dot};
@@ -91,6 +91,15 @@ pub enum AstrometricParameter {
     F,
     /// The Thiele-Innes constant `G`.
     G,
+    /// The Thiele-Innes constant `A` of the known orbit of this index (see
+    /// [`AstrometricPeriodogram::with_known_orbits`]).
+    KnownA(usize),
+    /// The Thiele-Innes constant `B` of a known orbit.
+    KnownB(usize),
+    /// The Thiele-Innes constant `F` of a known orbit.
+    KnownF(usize),
+    /// The Thiele-Innes constant `G` of a known orbit.
+    KnownG(usize),
 }
 
 /// Astrometric measurements: two-dimensional positions, or one-dimensional
@@ -694,10 +703,23 @@ struct Grid {
 pub struct AstrometricPeriodogram {
     data: Astrometry,
     motion: Motion,
+    /// Orbits of given shape whose Thiele-Innes constants join the
+    /// background.
+    known: Vec<Known>,
     reference: f64,
     grid: Grid,
     /// Epochs within this time of the one before form a group in `run`.
     max_gap: Option<f64>,
+}
+
+/// An orbit of given period, eccentricity and time of periastron in the
+/// background, with each epoch's `(X, Y)`.
+#[derive(Debug, Clone, PartialEq)]
+struct Known {
+    period: f64,
+    kepler: Kepler,
+    periastron: f64,
+    xy: Vec<(f64, f64)>,
 }
 
 /// The background's QR and what follows from it, shared by every trial.
@@ -755,6 +777,7 @@ impl AstrometricPeriodogram {
         let search = Self {
             data,
             motion: Motion::Linear,
+            known: Vec::new(),
             reference,
             grid: Grid {
                 eccentricities: vec![0.0],
@@ -774,7 +797,61 @@ impl AstrometricPeriodogram {
     }
 
     fn background_columns(&self) -> usize {
+        self.known_column() + 4 * self.known.len()
+    }
+
+    /// The first known orbit's column: after the motion and the parallax.
+    fn known_column(&self) -> usize {
         self.motion.columns() + usize::from(self.data.parallax.is_some())
+    }
+
+    /// Orbits of given period, eccentricity and time of periastron (each
+    /// `(P, e, t_p)`, in the data's units) whose Thiele-Innes constants join
+    /// the background, as [`AstrometricParameter::KnownA`] to
+    /// [`AstrometricParameter::KnownG`] in the order given. Then
+    /// [`Self::fit`] is the joint fit of these orbits and the trial one, all
+    /// the constants linear; [`Self::fit_background`] fits these orbits
+    /// alone; [`Self::run`] scans for one more orbit with these orbits'
+    /// constants fitted at every trial; and the jitter fits, likelihood and
+    /// false-alarm probability count their columns. Replaces any known
+    /// orbits set before.
+    ///
+    /// The grouped scan ([`Self::with_groups`]) holds at most nine
+    /// background columns; past them [`Self::run`] scans exactly.
+    ///
+    /// # Errors
+    ///
+    /// [`OrbitError::Period`] for a period that is not finite and positive,
+    /// [`OrbitError::Eccentricity`] unless `0 <= e < 1`,
+    /// [`OrbitError::NotFinite`] for a time of periastron that is not
+    /// finite, [`OrbitError::TooFewPoints`] unless the data outnumber the
+    /// background and orbit parameters.
+    pub fn with_known_orbits(mut self, orbits: &[(f64, f64, f64)]) -> Result<Self, OrbitError> {
+        let mut known = Vec::with_capacity(orbits.len());
+        for &(period, eccentricity, periastron) in orbits {
+            if !(period.is_finite() && period > 0.0) {
+                return Err(OrbitError::Period);
+            }
+            if !periastron.is_finite() {
+                return Err(OrbitError::NotFinite);
+            }
+            let kepler = Kepler::new(eccentricity)?;
+            let xy = self
+                .data
+                .time
+                .iter()
+                .map(|&t| elliptic(&kepler, period, periastron, t))
+                .collect();
+            known.push(Known {
+                period,
+                kepler,
+                periastron,
+                xy,
+            });
+        }
+        self.known = known;
+        self.check()?;
+        Ok(self)
     }
 
     /// The motion apart from the orbit.
@@ -929,6 +1006,17 @@ impl AstrometricPeriodogram {
                     a[col * m + r] = f[i] / error[i].hypot(self.data.jitter);
                 }
                 _ => {}
+            }
+        }
+        let first = self.known_column();
+        for (j, known) in self.known.iter().enumerate() {
+            let col = first + 4 * j;
+            for (r, &(i, u, v)) in self.data.rows.iter().enumerate() {
+                let (x, y) = known.xy[i];
+                a[col * m + r] = v * x;
+                a[(col + 1) * m + r] = u * x;
+                a[(col + 2) * m + r] = v * y;
+                a[(col + 3) * m + r] = u * y;
             }
         }
         a
@@ -1184,7 +1272,7 @@ impl AstrometricPeriodogram {
             .map(|&e| Kepler::new(e))
             .collect::<Result<_, _>>()?;
         let mut best = vec![(0.0, 0.0, 0.0); periods.len()];
-        let grouped = self.max_gap.map(|gap| {
+        let grouped = self.max_gap.filter(|_| setup.p <= MAX_P).map(|gap| {
             Grouped::new(
                 &self.data.time,
                 &self.data.rows,
@@ -1330,6 +1418,15 @@ impl AstrometricPeriodogram {
             x.add_product(-beta[k], pa[i]);
             y.add_product(-beta[k], pd[i]);
         }
+        let first = self.known_column();
+        for (j, known) in self.known.iter().enumerate() {
+            let c = first + 4 * j;
+            let (kx, ky) = known.xy[i];
+            y.add_product(-beta[c], kx);
+            x.add_product(-beta[c + 1], kx);
+            y.add_product(-beta[c + 2], ky);
+            x.add_product(-beta[c + 3], ky);
+        }
         (x.value(), y.value())
     }
 
@@ -1466,6 +1563,23 @@ impl AstrometricPeriodogram {
         if self.data.parallax.is_some() {
             parameters.push(AstrometricParameter::Parallax);
         }
+        let first = self.known_column();
+        let mut known = Vec::with_capacity(self.known.len());
+        for (j, k) in self.known.iter().enumerate() {
+            parameters.extend([
+                AstrometricParameter::KnownA(j),
+                AstrometricParameter::KnownB(j),
+                AstrometricParameter::KnownF(j),
+                AstrometricParameter::KnownG(j),
+            ]);
+            let c = first + 4 * j;
+            known.push(AstrometricOrbit::from_thiele_innes(
+                k.period,
+                k.kepler.eccentricity(),
+                k.periastron,
+                [x[c], x[c + 1], x[c + 2], x[c + 3]],
+            )?);
+        }
         let orbit = match trial {
             Some((kepler, period, tp)) => {
                 parameters.extend([
@@ -1501,6 +1615,7 @@ impl AstrometricPeriodogram {
             points: m,
             reference: self.reference,
             orbit,
+            known,
         })
     }
 }
@@ -1596,6 +1711,7 @@ pub struct AstrometricFit {
     points: usize,
     reference: f64,
     orbit: Option<AstrometricOrbit>,
+    known: Vec<AstrometricOrbit>,
 }
 
 impl AstrometricFit {
@@ -1649,6 +1765,13 @@ impl AstrometricFit {
     #[must_use]
     pub const fn orbit(&self) -> Option<&AstrometricOrbit> {
         self.orbit.as_ref()
+    }
+
+    /// The known orbits (see [`AstrometricPeriodogram::with_known_orbits`])
+    /// with their fitted Thiele-Innes constants, in the order given.
+    #[must_use]
+    pub fn known_orbits(&self) -> &[AstrometricOrbit] {
+        &self.known
     }
 
     /// The reference time of the offsets and proper motion.

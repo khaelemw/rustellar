@@ -7,6 +7,7 @@
 //! in the motion, numpy's alongside; and the periodogram's false-alarm
 //! probabilities and levels, scipy's alongside; and fits with along-scan
 //! parallax factors, numpy's and the factors' projection on the sky
+//! alongside; and joint fits of two orbits, one or both known, numpy's
 //! alongside.
 
 use std::collections::BTreeMap;
@@ -30,6 +31,9 @@ const FAP: &str = include_str!("reference/astrometry_fap.csv");
 const SCAN_PARALLAX_EPOCHS: &str = include_str!("reference/astrometry_scan_parallax_epochs.csv");
 const SCAN_PARALLAX_CASES: &str = include_str!("reference/astrometry_scan_parallax_cases.csv");
 const SCAN_PARALLAX_FIT: &str = include_str!("reference/astrometry_scan_parallax_fit.csv");
+const KNOWN_EPOCHS: &str = include_str!("reference/astrometry_known_epochs.csv");
+const KNOWN_CASES: &str = include_str!("reference/astrometry_known_cases.csv");
+const KNOWN_FIT: &str = include_str!("reference/astrometry_known_fit.csv");
 
 fn fields(csv: &str) -> impl Iterator<Item = Vec<&str>> {
     csv.lines().skip(1).map(|l| l.split(',').collect())
@@ -500,4 +504,84 @@ fn false_alarm_against_a_few_simulations() {
     for (noise, p, seen) in simulated(false, 150, &[0.5]) {
         assert!(seen <= p + 0.13 && seen >= 0.25, "{noise:?} {p}: {seen}");
     }
+}
+
+/// Joint fits of two orbits against the exact fit (mpmath, 50 digits):
+/// both known and the background alone fitted, or the first known and the
+/// second the trial, give every parameter within 1e-12 of its standard
+/// deviation and `chi^2` within 1e-12 relative; the orbits the other way
+/// round give the same `chi^2`; and the likelihood with the first known
+/// gives the fit's `chi^2` at the second's exact orbit. numpy's lstsq
+/// alongside.
+#[test]
+fn known_orbits_against_exact() {
+    let searches = searches_of(KNOWN_CASES, KNOWN_EPOCHS);
+    let (mut ours, mut numpy) = (0.0_f64, 0.0_f64);
+    for c in fields(KNOWN_CASES) {
+        let (search, _) = &searches[c[0]];
+        let a = (num(c[4]), num(c[5]), num(c[6]));
+        let b = (num(c[7]), num(c[8]), num(c[9]));
+        let rows: Vec<Vec<&str>> = fields(KNOWN_FIT).filter(|r| r[0] == c[0]).collect();
+        let exact: Vec<f64> = rows.iter().map(|r| num(r[2])).collect();
+        let sd: Vec<f64> = rows.iter().map(|r| num(r[3])).collect();
+        let chi = num(rows[0][5]);
+        let both = search
+            .clone()
+            .with_known_orbits(&[a, b])
+            .unwrap()
+            .fit_background()
+            .unwrap();
+        let first = search.clone().with_known_orbits(&[a]).unwrap();
+        let trial = first.fit(b.0, b.1, b.2).unwrap();
+        for fit in [&both, &trial] {
+            assert_eq!(fit.parameters().len(), exact.len(), "{}", c[0]);
+            for (j, &parameter) in fit.parameters().iter().enumerate() {
+                let error = (fit.value(parameter).unwrap() - exact[j]).abs() / sd[j];
+                assert!(error < 1e-12, "{} {parameter:?}: {error:e}", c[0]);
+                let se = fit.standard_error(parameter).unwrap();
+                assert!((se - sd[j]).abs() < 1e-6 * sd[j], "{} {parameter:?}", c[0]);
+                ours = ours.max(error);
+            }
+            assert!((fit.chi_squared() - chi).abs() < 1e-12 * chi, "{}", c[0]);
+        }
+        for (j, r) in rows.iter().enumerate() {
+            numpy = numpy.max((num(r[4]) - exact[j]).abs() / sd[j]);
+        }
+        // The fitted orbits are the exact constants.
+        let n = exact.len();
+        let constants = |k: usize| -> [f64; 4] { std::array::from_fn(|i| exact[k + i]) };
+        let (ta, tb) = (constants(n - 8), constants(n - 4));
+        for (orbit, truth) in [(&both.known_orbits()[0], ta), (&both.known_orbits()[1], tb)] {
+            for (got, want) in orbit.thiele_innes().iter().zip(truth) {
+                assert!(
+                    (got - want).abs() < 1e-12 * want.abs().max(1e-3),
+                    "{}",
+                    c[0]
+                );
+            }
+        }
+        // The other way round.
+        let swapped = search
+            .clone()
+            .with_known_orbits(&[b])
+            .unwrap()
+            .fit(a.0, a.1, a.2)
+            .unwrap();
+        assert!(
+            (swapped.chi_squared() - chi).abs() < 1e-12 * chi,
+            "{}",
+            c[0]
+        );
+        // The likelihood with the first known, at the second's exact orbit.
+        let orbit = AstrometricOrbit::from_thiele_innes(b.0, b.1, b.2, tb).unwrap();
+        let at = first.likelihood().unwrap().chi_squared(&orbit);
+        assert!(
+            (at - chi).abs() < 1e-10 * chi,
+            "{}: {at} against {chi}",
+            c[0]
+        );
+    }
+    eprintln!(
+        "two-orbit fits, worst error in standard deviations: ours {ours:.1e}, numpy {numpy:.1e}"
+    );
 }
