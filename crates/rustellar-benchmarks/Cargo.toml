@@ -3,7 +3,7 @@ name = "rustellar-benchmarks"
 description = "Cross-package comparisons of the rustellar crates with their Python references"
 # The release it measures, the `rustellar` umbrella's version: `--save`
 # writes to results/<version>/. Raise it with each release.
-version = "0.1.1"
+version = "0.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
